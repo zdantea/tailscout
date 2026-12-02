@@ -34,15 +34,16 @@
     <p>TailScout continuously scans Solana's long tail with live <strong>CoinGecko API</strong> data, runs a full on-chain investigation on every candidate, scores the risk transparently, patrols your watchlist for material changes, and tells you exactly why it decided what it decided.</p>
     <div class="hero-cta">
       <button class="btn btn-primary" id="runScoutBtn" type="button">▶ Run scout scan</button>
-      <button class="btn btn-ghost" id="demoBtn" type="button">Watch the 60-second tour</button>
+      <button class="btn btn-ghost" id="videoBtn" type="button">🎬 Watch the 2-minute demo</button>
+      <button class="btn btn-ghost" id="tourBtn" type="button">Run the guided tour</button>
     </div>
-    <p class="hero-note">No login needed. Wallet connect is read-only and optional. <span class="attrib">Data by CoinGecko API</span></p>
+    <p class="hero-note">No login needed. Wallet connect is read-only and optional. The agent auto-investigates its top scout pick on load — watch it work below. <span class="attrib">Data by CoinGecko API</span></p>
   </div>
   <div class="hero-stats" id="heroStats">
-    <div class="stat"><span class="stat-num" id="statScanned">—</span><span class="stat-label">tokens scanned</span></div>
-    <div class="stat"><span class="stat-num" id="statInvestigated">—</span><span class="stat-label">investigations</span></div>
-    <div class="stat"><span class="stat-num" id="statAlerts">—</span><span class="stat-label">alerts fired</span></div>
-    <div class="stat"><span class="stat-num" id="statPatrols">—</span><span class="stat-label">patrol cycles</span></div>
+    <div class="stat"><span class="stat-num loading" id="statScanned">…</span><span class="stat-label">tokens scanned</span></div>
+    <div class="stat"><span class="stat-num loading" id="statInvestigated">…</span><span class="stat-label">investigations</span></div>
+    <div class="stat"><span class="stat-num loading" id="statAlerts">…</span><span class="stat-label">alerts fired</span></div>
+    <div class="stat"><span class="stat-num loading" id="statPatrols">…</span><span class="stat-label">patrol cycles</span></div>
   </div>
 </section>
 
@@ -51,7 +52,7 @@
   <section class="panel" id="scoutPanel" aria-label="Scout feed">
     <div class="panel-head">
       <h3>🔭 Scout feed</h3>
-      <span class="panel-sub" id="scoutUpdated">waiting for first scan…</span>
+      <span class="panel-sub" id="scoutUpdated">agent starting…</span>
     </div>
     <div class="search-row">
       <input id="searchInput" type="text" placeholder="Paste a Solana mint address or search a token…" autocomplete="off" spellcheck="false">
@@ -74,8 +75,8 @@
     </div>
     <div id="investigationEmpty" class="empty-state">
       <div class="empty-art" aria-hidden="true">◎</div>
-      <p><strong>No investigation yet.</strong></p>
-      <p>Run a scout scan and click any token, or paste a Solana mint address. The agent will fetch live market data, inspect the mint on-chain, check holder concentration and recent activity, then publish a scored brief with its reasoning.</p>
+      <p><strong>The agent is warming up…</strong></p>
+      <p>It auto-investigates its top scout pick as soon as the first live scan lands. Or paste a Solana mint address above: the agent will fetch live market data, inspect the mint on-chain, check holder concentration and recent activity, then publish a scored brief with its reasoning.</p>
     </div>
     <div id="investigationBody" hidden>
       <div class="token-hero">
@@ -103,6 +104,7 @@
       <div id="factorList"></div>
       <h5 class="trace-title">Agent verdict &amp; reasons</h5>
       <div class="verdict-box" id="verdictBox"></div>
+      <div class="narrative-box" id="aiNarrative" aria-live="polite"></div>
       <div class="action-row">
         <button class="btn btn-primary" id="watchBtn" type="button">＋ Watch this token</button>
         <button class="btn btn-ghost" id="exportBtn" type="button">Export brief (.md)</button>
@@ -155,6 +157,33 @@
   <ul class="log-list" id="activityLog"></ul>
 </section>
 
+<!-- How the agent thinks -->
+<section class="panel log-panel" aria-label="How the agent thinks">
+  <div class="panel-head">
+    <h3>🧠 How the agent thinks</h3>
+    <span class="panel-sub">Transparent by design — no black box</span>
+  </div>
+  <div class="think-grid">
+    <div class="think-card">
+      <h4>1 · Research</h4>
+      <p>The agent scans Solana's long tail with live <strong>CoinGecko API</strong> data, then investigates each candidate with six tool calls: market data, mint/freeze authority, DEX liquidity, holder concentration, on-chain activity, and 7-day price history. Every call appears in the <strong>agent trace</strong> above, in order, with its source.</p>
+    </div>
+    <div class="think-card">
+      <h4>2 · Decide</h4>
+      <p>A <strong>deterministic weighted engine</strong> grades each token 0–100: liquidity depth (25), market health (20), holder distribution (20), mint authority (15), momentum sanity (10), on-chain activity (10). If a data source is unavailable, that factor is <strong>excluded and re-weighted — and the brief says so</strong>. No score is ever guessed, and no language model computes or alters the score.</p>
+    </div>
+    <div class="think-card">
+      <h4>3 · Monitor</h4>
+      <p>Watched tokens are patrolled on a configurable interval. The agent diffs snapshots and fires alerts on material change (≥15% move between patrols, ≥40% 24h drop), logging every observation and decision in the activity feed.</p>
+    </div>
+    <div class="think-card">
+      <h4>4 · Act &amp; explain</h4>
+      <p>The agent exports Markdown research briefs, deep-links to Jupiter, and analyzes wallets read-only. The verdict explanation is written by a built-in deterministic summary — or, if you add your own free <strong>Gemini API key</strong> in Settings (BYOK, stored only in your browser), Gemini rewrites it in natural language from the same facts. The AI narrative <strong>explains</strong> the score; it never changes it. Without a key, everything still works.</p>
+    </div>
+  </div>
+  <p class="panel-foot">Zero-friction by design: no login, no mandatory wallet, works on CoinGecko's public API out of the box. <span class="attrib">Data by CoinGecko API</span> · Solana RPC for on-chain context · Research only, not financial advice.</p>
+</section>
+
 <footer class="footer">
   <p><strong>TailScout</strong> — built for the CoinGecko × Superteam “Long Tail” hackathon (AI Agents track). <span class="attrib">Data by CoinGecko API</span>. Solana data via public RPC. This tool is for research only and is not financial advice. Always verify on-chain before acting.</p>
   <p class="small">Open source (MIT) · <a href="https://github.com/zdantea/tailscout" target="_blank" rel="noopener">github.com/zdantea/tailscout</a> · <a href="https://superteam.fun/earn/hackathon/long-tail" target="_blank" rel="noopener">Long Tail hackathon</a></p>
@@ -182,6 +211,17 @@
         <option value="300">5 minutes</option>
       </select>
     </label>
+    <hr class="settings-divider">
+    <p class="small"><strong>Optional: AI narrative (Gemini, bring your own key).</strong> The 0–100 score is always computed by TailScout's deterministic engine. If you add a free Gemini API key, Gemini writes the verdict explanation in natural language from the same investigation facts — it explains the score, it never changes it. Without a key, a built-in summary is shown. Your key is stored only in this browser's local storage and sent only to Google. Get a free key at <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a>.</p>
+    <label class="field"><span>Gemini API key (optional)</span>
+      <input id="geminiKeyInput" type="password" placeholder="AIza…" autocomplete="off" spellcheck="false">
+    </label>
+    <label class="field"><span>Gemini model</span>
+      <select id="geminiModel">
+        <option value="gemini-2.5-flash">gemini-2.5-flash (recommended)</option>
+        <option value="gemini-2.0-flash">gemini-2.0-flash</option>
+      </select>
+    </label>
     <div class="modal-actions">
       <button class="btn btn-ghost" id="clearCacheBtn" type="button">Clear cached data</button>
       <span class="spacer"></span>
@@ -189,6 +229,18 @@
       <button class="btn btn-primary" id="settingsSave" type="button">Save</button>
     </div>
     <p class="small muted">Hackathon builders: claim a free Analyst key from the Long Tail Builder Kit access form (deadline 12 Dec 23:59 UTC).</p>
+  </div>
+</div>
+
+<!-- Demo video modal -->
+<div class="modal-backdrop" id="videoModal" hidden>
+  <div class="modal modal-video" role="dialog" aria-labelledby="videoTitle">
+    <div class="modal-head">
+      <h3 id="videoTitle">TailScout demo (2:05)</h3>
+      <button class="btn btn-ghost btn-sm" id="videoClose" type="button">✕ Close</button>
+    </div>
+    <video id="demoVideo" controls playsinline preload="metadata"></video>
+    <p class="small muted">Recorded against live CoinGecko data: scout scan → investigation → watchlist patrol → wallet analysis. Prefer to drive it yourself? Close this and click any token — or run the guided tour.</p>
   </div>
 </div>
 

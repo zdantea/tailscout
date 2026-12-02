@@ -9,6 +9,7 @@ import {
   getStats, bumpStat, patrolOnce, startPatrol, stopPatrol,
 } from './monitor.js';
 import { analyzeWallet, connectWallet } from './wallet.js';
+import { templateNarrative, geminiNarrative } from './narrative.js';
 import { $, fmtUsd, fmtPrice, fmtPct, pctClass, shortAddr, timeAgo, verdictClass, toast, tokenRow, renderTrace, renderFactors, drawChart, escapeHtml } from './ui.js';
 import { SNAPSHOT } from './snapshot.js';
 
@@ -18,7 +19,10 @@ const state = {
   current: null,       // { result, scored }
   investigating: false,
   walletAddress: null,
+  narrativeText: '',
 };
+
+const DEMO_VIDEO_URL = 'https://github.com/zdantea/tailscout/releases/download/v1.0/tailscout-demo.mp4';
 
 function setAgentStatus(text, mode = 'live') {
   $('#agentStatusText').textContent = text;
@@ -194,12 +198,41 @@ function renderInvestigation() {
   const box = $('#verdictBox');
   box.className = 'verdict-box' + (scored.verdict === 'Caution' ? ' caution' : scored.verdict === 'Avoid' ? ' avoid' : '');
   box.innerHTML = `<strong>${scored.verdict} — ${scored.score}/100.</strong> ${escapeHtml(scored.action)}<ul>${scored.reasons.map(x => `<li>${escapeHtml(x)}</li>`).join('')}</ul>`;
+  renderNarrative();
   $('#jupiterLink').href = `https://jup.ag/swap/SOL-${r.mint}`;
   $('#solscanLink').href = `https://solscan.io/token/${r.mint}`;
   drawChart($('#priceChart'), r.chart || []);
   const watching = getWatchlist().some(w => w.mint === r.mint);
   $('#watchBtn').textContent = watching ? '✓ On watchlist' : '＋ Watch this token';
   $('#watchBtn').disabled = watching;
+}
+
+// Narration layer: the score above is deterministic. With a user-supplied
+// Gemini key the explanation is written by Gemini from the same facts;
+// without one (or on any Gemini error) the built-in deterministic summary
+// is shown and labeled as such.
+async function renderNarrative() {
+  if (!state.current) return;
+  const { result, scored } = state.current;
+  const box = $('#aiNarrative');
+  const fallback = templateNarrative(result, scored);
+  if (!config.hasGemini) {
+    state.narrativeText = fallback;
+    box.innerHTML = `<span class="narr-label">Agent summary · built-in (deterministic)</span><p>${escapeHtml(fallback)}</p><p class="narr-note">Add a free Gemini key in Settings for an AI-written explanation. The score itself never depends on it.</p>`;
+    return;
+  }
+  box.innerHTML = `<span class="narr-label">AI narrative · Gemini (${escapeHtml(config.geminiModel)})</span><p><span class="spinner"></span>Writing explanation from the investigation facts…</p>`;
+  try {
+    const out = await geminiNarrative(result, scored);
+    if (state.current?.result !== result) return; // a newer investigation replaced this one
+    state.narrativeText = out.text;
+    box.innerHTML = `<span class="narr-label">AI narrative · Gemini (${escapeHtml(out.model)}) · explains the score, does not change it</span><p>${escapeHtml(out.text)}</p>`;
+    log('decide', `AI narrative generated with Gemini (${out.model}) for ${result.symbol}.`);
+  } catch (err) {
+    if (state.current?.result !== result) return;
+    state.narrativeText = fallback;
+    box.innerHTML = `<span class="narr-label">Agent summary · built-in (deterministic)</span><p>${escapeHtml(fallback)}</p><p class="narr-note">Gemini narrative unavailable: ${escapeHtml(err.message)} — showing the built-in summary instead. The score is unaffected.</p>`;
+  }
 }
 
 // ---------- Watchlist / alerts / log rendering ----------
@@ -322,7 +355,20 @@ async function runTour() {
 // ---------- Wiring ----------
 function wire() {
   $('#runScoutBtn').addEventListener('click', runScout);
-  $('#demoBtn').addEventListener('click', runTour);
+  $('#tourBtn').addEventListener('click', runTour);
+
+  // Demo video modal — one click, video plays in-page.
+  const videoModal = $('#videoModal');
+  const demoVideo = $('#demoVideo');
+  const closeVideo = () => { demoVideo.pause(); videoModal.hidden = true; };
+  $('#videoBtn').addEventListener('click', () => {
+    if (!demoVideo.src) demoVideo.src = DEMO_VIDEO_URL;
+    videoModal.hidden = false;
+    demoVideo.play().catch(() => { /* user can press play */ });
+    log('sys', 'Demo video opened.');
+  });
+  $('#videoClose').addEventListener('click', closeVideo);
+  videoModal.addEventListener('click', e => { if (e.target === videoModal) closeVideo(); });
   document.querySelectorAll('#scoutChips .chip').forEach(chip => {
     chip.addEventListener('click', () => {
       document.querySelectorAll('#scoutChips .chip').forEach(c => c.classList.remove('active'));
@@ -358,7 +404,7 @@ function wire() {
 
   $('#exportBtn').addEventListener('click', () => {
     if (!state.current) return;
-    const md = buildBriefMarkdown(state.current.result, state.current.scored);
+    const md = buildBriefMarkdown(state.current.result, state.current.scored, state.narrativeText);
     const blob = new Blob([md], { type: 'text/markdown' });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
@@ -396,19 +442,28 @@ function wire() {
   $('#settingsBtn').addEventListener('click', () => {
     $('#apiKeyInput').value = config.apiKey;
     $('#apiKeyType').value = config.keyType;
+    $('#geminiKeyInput').value = config.geminiKey;
+    $('#geminiModel').value = config.geminiModel;
     $('#patrolInterval').value = String(config.patrolSec);
     modal.hidden = false;
   });
   $('#settingsCancel').addEventListener('click', () => { modal.hidden = true; });
   modal.addEventListener('click', e => { if (e.target === modal) modal.hidden = true; });
   $('#settingsSave').addEventListener('click', () => {
-    config.save({ apiKey: $('#apiKeyInput').value, keyType: $('#apiKeyType').value, patrolSec: Number($('#patrolInterval').value) });
+    config.save({
+      apiKey: $('#apiKeyInput').value,
+      keyType: $('#apiKeyType').value,
+      patrolSec: Number($('#patrolInterval').value),
+      geminiKey: $('#geminiKeyInput').value,
+      geminiModel: $('#geminiModel').value,
+    });
     modal.hidden = true;
     renderApiBadge();
     if ($('#patrolToggle').checked) startPatrol();
     $('#patrolSub').textContent = `auto-patrol every ${config.patrolSec}s`;
     toast(config.hasKey ? 'API key saved locally — on-chain data unlocked.' : 'Settings saved (public API mode).', 'good');
-    log('sys', `Settings updated: API mode = ${config.isPro ? 'Analyst/Pro' : config.hasKey ? 'Demo key' : 'Public'}, patrol every ${config.patrolSec}s.`);
+    log('sys', `Settings updated: API mode = ${config.isPro ? 'Analyst/Pro' : config.hasKey ? 'Demo key' : 'Public'}, AI narrative = ${config.hasGemini ? `Gemini (${config.geminiModel})` : 'built-in'}, patrol every ${config.patrolSec}s.`);
+    if (state.current) renderNarrative();
     runScout();
   });
   $('#clearCacheBtn').addEventListener('click', () => {
@@ -429,19 +484,34 @@ function wire() {
 
 async function init() {
   renderApiBadge();
-  renderStats();
+  // Alive-from-second-one placeholders: pulsing stats + scanning skeleton
+  // instead of empty "—" cells while the first live scan runs.
+  document.querySelectorAll('.stat-num').forEach(el => { el.textContent = '…'; el.classList.add('loading'); });
+  $('#scoutUpdated').textContent = 'agent scanning live markets…';
+  $('#scoutList').innerHTML = '<li class="skeleton"><span class="spinner"></span>Agent is scanning Solana markets…</li>';
   renderWatchlist();
   renderAlerts();
   renderLog();
   wire();
   log('sys', 'TailScout agent online. Running first scout scan…');
   await runScout();
+  document.querySelectorAll('.stat-num').forEach(el => el.classList.remove('loading'));
+  renderStats();
   if (getWatchlist().length) patrolOnce();
   startPatrol();
   $('#patrolSub').textContent = `auto-patrol every ${config.patrolSec}s`;
   // Deep-link: ?mint=<address> auto-investigates (used by the demo tour & sharing)
   const mint = new URLSearchParams(location.search).get('mint');
-  if (mint && BASE58_RE.test(mint)) investigateToken({ mint });
+  if (mint && BASE58_RE.test(mint)) { investigateToken({ mint }); return; }
+  // Zero-click demo: auto-investigate the agent's top scout pick so the
+  // investigation panel shows the agent working within seconds of load.
+  // The pick comes from the live scan above — nothing is pre-baked.
+  const pick = state.scoutTokens[0];
+  if (pick && !state.current && !state.investigating) {
+    log('sys', `Auto-investigation: opening the agent's top scout pick (${pick.name}) so you can watch it work. Click any token to investigate another.`);
+    $('#investigationSub').textContent = 'auto-investigating top scout pick…';
+    investigateToken(pick);
+  }
 }
 
 init();

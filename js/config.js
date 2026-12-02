@@ -1,10 +1,13 @@
 // TailScout configuration & settings.
-// The CoinGecko API key is supplied by the user at runtime and stored ONLY in
-// localStorage. No key is ever committed to the repository.
+// The CoinGecko API key and the optional Gemini API key are supplied by the
+// user at runtime and stored ONLY in localStorage. No key is ever committed
+// to the repository.
 
 const LS = {
   key: 'tailscout.cgKey',
   keyType: 'tailscout.cgKeyType',
+  geminiKey: 'tailscout.geminiKey',
+  geminiModel: 'tailscout.geminiModel',
   patrolSec: 'tailscout.patrolSec',
   watchlist: 'tailscout.watchlist',
   alerts: 'tailscout.alerts',
@@ -16,13 +19,18 @@ const LS = {
 export const config = {
   get apiKey() { return localStorage.getItem(LS.key) || ''; },
   get keyType() { return localStorage.getItem(LS.keyType) || 'pro'; },
+  get geminiKey() { return localStorage.getItem(LS.geminiKey) || ''; },
+  get geminiModel() { return localStorage.getItem(LS.geminiModel) || 'gemini-2.5-flash'; },
   get patrolSec() { return Number(localStorage.getItem(LS.patrolSec) || 60); },
   get hasKey() { return Boolean(this.apiKey); },
   get isPro() { return this.hasKey && this.keyType === 'pro'; },
-  save({ apiKey, keyType, patrolSec }) {
+  get hasGemini() { return Boolean(this.geminiKey); },
+  save({ apiKey, keyType, patrolSec, geminiKey, geminiModel }) {
     if (apiKey !== undefined) apiKey ? localStorage.setItem(LS.key, apiKey.trim()) : localStorage.removeItem(LS.key);
     if (keyType) localStorage.setItem(LS.keyType, keyType);
     if (patrolSec) localStorage.setItem(LS.patrolSec, String(patrolSec));
+    if (geminiKey !== undefined) geminiKey ? localStorage.setItem(LS.geminiKey, geminiKey.trim()) : localStorage.removeItem(LS.geminiKey);
+    if (geminiModel) localStorage.setItem(LS.geminiModel, geminiModel);
   },
 };
 
