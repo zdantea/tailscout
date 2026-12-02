@@ -95,8 +95,23 @@ export const cg = {
   contract: (mint) => cgFetch(`/coins/solana/contract/${mint}`, { ttl: 300_000 }),
   coinById: (id) => cgFetch(`/coins/${id}?localization=false&tickers=true&market_data=true&community_data=false&developer_data=false`, { ttl: 300_000 }),
   marketChart: (id, days = 7) => cgFetch(`/coins/${id}/market_chart?vs_currency=usd&days=${days}`, { ttl: 300_000 }),
-  tokenPrice: (mints) =>
-    cgFetch(`/simple/token_price/solana?contract_addresses=${mints.join(',')}&vs_currencies=usd&include_market_cap=true&include_24hr_vol=true&include_24hr_change=true`, { ttl: 45_000 }),
+  tokenPrice: async (mints) => {
+    // The public tier allows only ONE contract address per token_price call
+    // (error 10012); demo/pro keys allow batches. Handle both transparently.
+    const params = 'vs_currencies=usd&include_market_cap=true&include_24hr_vol=true&include_24hr_change=true';
+    if (config.hasKey) {
+      const { data } = await cgFetch(`/simple/token_price/solana?contract_addresses=${mints.join(',')}&${params}`, { ttl: 45_000 });
+      return { data };
+    }
+    const merged = {};
+    for (const mint of mints.slice(0, 30)) {
+      try {
+        const { data } = await cgFetch(`/simple/token_price/solana?contract_addresses=${mint}&${params}`, { ttl: 45_000 });
+        Object.assign(merged, data);
+      } catch { /* unpriced mint — leave absent */ }
+    }
+    return { data: merged };
+  },
   search: (q) => cgFetch(`/search?query=${encodeURIComponent(q)}`, { ttl: 120_000 }),
   solPrice: async () => {
     const { data } = await cgFetch('/simple/price?ids=solana&vs_currencies=usd', { ttl: 60_000 });
@@ -120,7 +135,7 @@ export async function rpc(method, params = [], { retries = 2 } = {}) {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ jsonrpc: '2.0', id: ++rpcId, method, params }),
-        }, 10000);
+        }, 7000);
         if (!res.ok) throw new Error(`RPC HTTP ${res.status}`);
         const json = await res.json();
         if (json.error) {
@@ -143,6 +158,6 @@ export const solana = {
   largestAccounts: (mint) => rpc('getTokenLargestAccounts', [mint], { retries: 1 }),
   signatures: (address, limit = 20) => rpc('getSignaturesForAddress', [address, { limit }]),
   balance: (owner) => rpc('getBalance', [owner]),
-  tokenAccounts: (owner) => rpc('getTokenAccountsByOwner', [owner, { programId: 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA' }, { encoding: 'jsonParsed' }], { retries: 3 }),
-  tokenAccounts2022: (owner) => rpc('getTokenAccountsByOwner', [owner, { programId: 'TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb' }, { encoding: 'jsonParsed' }], { retries: 3 }),
+  tokenAccounts: (owner) => rpc('getTokenAccountsByOwner', [owner, { programId: 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA' }, { encoding: 'jsonParsed' }], { retries: 2 }),
+  tokenAccounts2022: (owner) => rpc('getTokenAccountsByOwner', [owner, { programId: 'TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb' }, { encoding: 'jsonParsed' }], { retries: 2 }),
 };

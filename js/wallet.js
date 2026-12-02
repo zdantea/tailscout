@@ -24,12 +24,15 @@ export async function analyzeWallet(address, onStep = () => {}) {
   if (!BASE58_RE.test(address)) throw new Error('That does not look like a valid Solana address.');
   const out = { address, holdings: [], flags: [] };
 
-  onStep('Reading SOL balance…');
-  const bal = await solana.balance(address);
+  onStep('Reading SOL balance and token accounts…');
+  const [balRes, spl, t22] = await Promise.allSettled([
+    solana.balance(address),
+    solana.tokenAccounts(address),
+    solana.tokenAccounts2022(address),
+  ]);
+  if (balRes.status === 'rejected') throw new Error('Solana RPC could not read this wallet right now (public endpoints throttled). Please retry in a few seconds.');
+  const bal = balRes.value;
   out.solBalance = (bal?.value ?? 0) / 1e9;
-
-  onStep('Reading token accounts (SPL + Token-2022)…');
-  const [spl, t22] = await Promise.allSettled([solana.tokenAccounts(address), solana.tokenAccounts2022(address)]);
   if (spl.status === 'rejected' && t22.status === 'rejected') {
     throw new Error('Solana RPC could not read token accounts right now (public endpoints throttled). Please retry in a few seconds.');
   }
