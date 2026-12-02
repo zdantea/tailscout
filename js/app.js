@@ -1,0 +1,447 @@
+// TailScout app bootstrap: scout scan, investigation flow, watchlist,
+// wallet analysis, settings, and the guided tour.
+
+import { cg } from './api.js';
+import { config, EXCLUDE_SYMBOLS } from './config.js';
+import { investigate, scoreInvestigation, buildBriefMarkdown, BASE58_RE } from './agent.js';
+import {
+  bus, getWatchlist, addToWatch, removeFromWatch, getAlerts, getLog, log,
+  getStats, bumpStat, patrolOnce, startPatrol, stopPatrol,
+} from './monitor.js';
+import { analyzeWallet, connectWallet } from './wallet.js';
+import { $, fmtUsd, fmtPrice, fmtPct, pctClass, shortAddr, timeAgo, verdictClass, toast, tokenRow, renderTrace, renderFactors, drawChart, escapeHtml } from './ui.js';
+import { SNAPSHOT } from './snapshot.js';
+
+const state = {
+  scoutMode: 'scout',
+  scoutTokens: [],
+  current: null,       // { result, scored }
+  investigating: false,
+  walletAddress: null,
+};
+
+function setAgentStatus(text, mode = 'live') {
+  $('#agentStatusText').textContent = text;
+  const pulse = $('#agentPulse');
+  pulse.className = 'pulse ' + (mode === 'busy' ? 'busy' : mode === 'live' ? 'live' : '');
+}
+
+function renderApiBadge() {
+  const badge = $('#apiModeBadge');
+  if (config.isPro) { badge.textContent = 'Analyst API · on-chain unlocked'; badge.classList.add('pro'); }
+  else if (config.hasKey) { badge.textContent = 'Demo API key'; badge.classList.remove('pro'); }
+  else { badge.textContent = 'Public API'; badge.classList.remove('pro'); }
+}
+
+function renderStats() {
+  const s = getStats();
+  $('#statScanned').textContent = s.scanned || 0;
+  $('#statInvestigated').textContent = s.investigated || 0;
+  $('#statAlerts').textContent = s.alerts || 0;
+  $('#statPatrols').textContent = s.patrols || 0;
+}
+
+// ---------- Scout scan ----------
+function scoutScore(c) {
+  // Rank long-tail candidates: real volume, healthy turnover, non-vertical momentum.
+  const vol = c.total_volume || 0;
+  const mc = c.market_cap || 0;
+  const turnover = mc > 0 ? vol / mc : 0;
+  const chg = c.price_change_percentage_24h || 0;
+  let s = Math.log10(vol + 1) * 10;
+  if (turnover > 0.02 && turnover < 2) s += 12;
+  if (chg > 5 && chg < 80) s += 10;
+  if (chg > 200) s -= 15;
+  if (mc > 0 && mc < 5_000_000) s += 6; // long-tail bonus
+  return s;
+}
+
+async function runScout() {
+  setAgentStatus('Agent scanning…', 'busy');
+  $('#scoutUpdated').textContent = 'scanning live markets…';
+  $('#scoutList').innerHTML = '<li class="skeleton"><span class="spinner"></span>Agent is scanning Solana markets…</li>';
+  try {
+    let tokens = [];
+    let sourceNote = 'Solana ecosystem markets';
+    if (config.isPro && state.scoutMode === 'scout') {
+      try {
+        const { data } = await cg.trendingPools();
+        const included = Object.fromEntries((data.included || []).map(i => [i.id, i]));
+        tokens = (data.data || []).map(p => {
+          const base = included[p.relationships?.base_token?.data?.id];
+          const mint = p.relationships?.base_token?.data?.id?.replace('solana_', '') || '';
+          return {
+            mint, name: base?.attributes?.name || p.attributes?.name, symbol: base?.attributes?.symbol || '',
+            image: base?.attributes?.image_url || '', price: Number(p.attributes?.base_token_price_usd || 0),
+            change24h: Number(p.attributes?.price_change_percentage?.h24 || 0),
+            sub: `${p.relationships?.dex?.data?.id || 'DEX'} · reserve ${fmtUsd(Number(p.attributes?.reserve_in_usd || 0))} · vol ${fmtUsd(Number(p.attributes?.volume_usd?.h24 || 0))}`,
+          };
+        }).filter(t => BASE58_RE.test(t.mint));
+        sourceNote = 'CoinGecko on-chain trending pools';
+      } catch { /* fall through to markets */ }
+    }
+    if (!tokens.length) {
+      const { data, stale } = await cg.solanaMarkets(50);
+      let coins = data.filter(c => !EXCLUDE_SYMBOLS.has((c.symbol || '').toLowerCase()));
+      if (state.scoutMode === 'scout') coins = [...coins].sort((a, b) => scoutScore(b) - scoutScore(a));
+      if (state.scoutMode === 'trending') {
+        try {
+          const { data: tr } = await cg.trending();
+          const order = new Map((tr.coins || []).map((c, i) => [c.item.id, i]));
+          coins = [...coins].sort((a, b) => (order.get(a.id) ?? 99) - (order.get(b.id) ?? 99));
+        } catch { /* keep volume order */ }
+      }
+      tokens = coins.slice(0, 14).map(c => ({
+        coinId: c.id, name: c.name, symbol: c.symbol, image: c.image,
+        price: c.current_price, change24h: c.price_change_percentage_24h,
+        sub: `MCap ${fmtUsd(c.market_cap)} · Vol ${fmtUsd(c.total_volume)}${stale ? ' · cached' : ''}`,
+      }));
+      sourceNote = stale ? 'Solana ecosystem markets (cached)' : 'Solana ecosystem markets';
+    }
+    state.scoutTokens = tokens;
+    bumpStat('scanned', tokens.length);
+    renderScoutList();
+    $('#scoutUpdated').textContent = 'updated ' + new Date().toLocaleTimeString();
+    $('#scoutSource').textContent = sourceNote;
+    log('scan', `Scout scan complete: ${tokens.length} long-tail candidates ranked (${sourceNote}).`);
+    setAgentStatus('Agent watching', 'live');
+  } catch (err) {
+    // Offline fallback: recorded snapshot, clearly labeled.
+    const coins = SNAPSHOT.markets.filter(c => !EXCLUDE_SYMBOLS.has((c.symbol || '').toLowerCase()));
+    state.scoutTokens = [...coins].sort((a, b) => scoutScore(b) - scoutScore(a)).slice(0, 14).map(c => ({
+      coinId: c.id, name: c.name, symbol: c.symbol, image: c.image, price: c.current_price,
+      change24h: c.price_change_percentage_24h, sub: `MCap ${fmtUsd(c.market_cap)} · Vol ${fmtUsd(c.total_volume)} · snapshot`,
+    }));
+    renderScoutList();
+    bumpStat('scanned', state.scoutTokens.length);
+    $('#scoutUpdated').textContent = 'live API unreachable — showing recorded snapshot';
+    $('#scoutSource').textContent = 'Recorded CoinGecko snapshot (offline fallback)';
+    log('sys', `Scout scan fell back to recorded snapshot: ${err.message}`);
+    setAgentStatus('Agent degraded (offline data)', 'busy');
+  }
+}
+
+function renderScoutList() {
+  const list = $('#scoutList');
+  list.innerHTML = '';
+  for (const t of state.scoutTokens) {
+    list.appendChild(tokenRow(t, {
+      selected: state.current?.result?.mint === t.mint,
+      onClick: () => investigateToken(t),
+    }));
+  }
+}
+
+// ---------- Investigation ----------
+async function resolveMint(token) {
+  if (token.mint && BASE58_RE.test(token.mint)) return token.mint;
+  if (token.coinId) {
+    const { data } = await cg.coinById(token.coinId);
+    const mint = data.platforms?.solana;
+    if (mint) return mint;
+    throw new Error(`${token.name} has no Solana contract on CoinGecko.`);
+  }
+  throw new Error('Could not resolve a Solana mint for this token.');
+}
+
+async function investigateToken(token) {
+  if (state.investigating) { toast('Agent is already investigating — one case at a time.'); return; }
+  state.investigating = true;
+  setAgentStatus('Agent investigating…', 'busy');
+  $('#investigationEmpty').hidden = true;
+  $('#investigationBody').hidden = false;
+  $('#investigationSub').textContent = 'agent at work…';
+  renderTrace([]);
+  try {
+    const mint = await resolveMint(token);
+    const result = await investigate(mint, { coinId: token.coinId || null, onTrace: renderTrace });
+    const scored = scoreInvestigation(result);
+    state.current = { result, scored };
+    bumpStat('investigated');
+    renderInvestigation();
+    log('decide', `Investigation complete: ${result.name} (${result.symbol}) scored ${scored.score}/100 — ${scored.verdict}. ${scored.action}`);
+    $('#investigationSub').textContent = `completed ${new Date().toLocaleTimeString()} · ${result.sources.market || 'CoinGecko'}`;
+    setAgentStatus('Agent watching', 'live');
+    renderScoutList();
+  } catch (err) {
+    toast('Investigation failed: ' + err.message, 'bad');
+    log('sys', 'Investigation failed: ' + err.message);
+    $('#investigationSub').textContent = 'investigation failed';
+    setAgentStatus('Agent watching', 'live');
+  } finally {
+    state.investigating = false;
+  }
+}
+
+function renderInvestigation() {
+  const { result: r, scored } = state.current;
+  $('#tokImg').src = r.image || '';
+  $('#tokImg').style.visibility = r.image ? 'visible' : 'hidden';
+  $('#tokName').textContent = r.name || 'Unknown token';
+  $('#tokSym').textContent = r.symbol || '';
+  $('#tokMint').textContent = r.mint;
+  $('#scoreNum').textContent = scored.score;
+  const v = $('#scoreVerdict');
+  v.textContent = scored.verdict;
+  v.className = 'score-verdict ' + (scored.verdict === 'Strong' ? 'up' : scored.verdict === 'Watch' ? '' : scored.verdict === 'Caution' ? 'down' : 'down');
+  $('#tokPrice').textContent = fmtPrice(r.price);
+  const chg = $('#tok24h'); chg.textContent = fmtPct(r.change24h); chg.className = 'pr-val ' + pctClass(r.change24h);
+  $('#tokMcap').textContent = fmtUsd(r.marketCap);
+  $('#tokVol').textContent = fmtUsd(r.volume24h);
+  $('#tokLiq').textContent = fmtUsd(r.liquidityUsd) + (r.liquidityEstimated ? ' (est.)' : '');
+  renderTrace(r.trace);
+  renderFactors(scored.factors);
+  const box = $('#verdictBox');
+  box.className = 'verdict-box' + (scored.verdict === 'Caution' ? ' caution' : scored.verdict === 'Avoid' ? ' avoid' : '');
+  box.innerHTML = `<strong>${scored.verdict} — ${scored.score}/100.</strong> ${escapeHtml(scored.action)}<ul>${scored.reasons.map(x => `<li>${escapeHtml(x)}</li>`).join('')}</ul>`;
+  $('#jupiterLink').href = `https://jup.ag/swap/SOL-${r.mint}`;
+  $('#solscanLink').href = `https://solscan.io/token/${r.mint}`;
+  drawChart($('#priceChart'), r.chart || []);
+  const watching = getWatchlist().some(w => w.mint === r.mint);
+  $('#watchBtn').textContent = watching ? '✓ On watchlist' : '＋ Watch this token';
+  $('#watchBtn').disabled = watching;
+}
+
+// ---------- Watchlist / alerts / log rendering ----------
+function renderWatchlist() {
+  const list = $('#watchList');
+  const items = getWatchlist();
+  list.innerHTML = '';
+  $('#watchEmpty').style.display = items.length ? 'none' : '';
+  for (const w of items) {
+    list.appendChild(tokenRow(
+      { ...w, price: w.lastPrice ?? w.snapshot?.price, change24h: w.lastChange24h ?? null,
+        sub: `score ${w.score ?? '—'} · ${w.verdict || ''} · checked ${w.snapshot?.at ? timeAgo(w.snapshot.at) : 'never'}` },
+      {
+        score: w.score, removable: true,
+        onClick: () => investigateToken(w),
+        onRemove: t => { removeFromWatch(t.mint); log('act', `Removed ${t.symbol || t.name} from watchlist.`); renderInvestigationSafe(); },
+      }
+    ));
+  }
+}
+function renderInvestigationSafe() { if (state.current) renderInvestigation(); }
+
+function renderAlerts() {
+  const el = $('#alertList');
+  const alerts = getAlerts();
+  el.innerHTML = alerts.length ? '' : '<li class="muted">No alerts yet. The patrol fires one when a watched token moves ≥15% between checks or drops ≥40% in 24h.</li>';
+  for (const a of alerts) {
+    const li = document.createElement('li');
+    li.className = a.kind || '';
+    li.innerHTML = `<span class="muted small">${timeAgo(a.at)}</span> ${escapeHtml(a.text)}`;
+    el.appendChild(li);
+  }
+}
+
+function renderLog() {
+  const el = $('#activityLog');
+  const entries = getLog();
+  el.innerHTML = entries.length ? '' : '<li>No activity yet — run a scout scan to wake the agent.</li>';
+  for (const e of entries.slice(0, 25)) {
+    const li = document.createElement('li');
+    li.innerHTML = `<span class="l-time">${new Date(e.at).toLocaleTimeString()}</span><span class="l-tag tag-${e.tag}">${e.tag}</span>${escapeHtml(e.text)}`;
+    el.appendChild(li);
+  }
+}
+
+// ---------- Portfolio ----------
+async function runWalletAnalysis(address) {
+  const body = $('#portfolioBody');
+  body.innerHTML = '<p class="skeleton"><span class="spinner"></span>Agent is analyzing the wallet…</p>';
+  setAgentStatus('Agent analyzing wallet…', 'busy');
+  try {
+    const pf = await analyzeWallet(address, msg => { body.innerHTML = `<p class="skeleton"><span class="spinner"></span>${escapeHtml(msg)}</p>`; });
+    state.walletAddress = address;
+    $('#portfolioSub').textContent = `${shortAddr(address)} · analyzed ${new Date().toLocaleTimeString()} · read-only`;
+    const rows = pf.holdings.slice(0, 15).map(h => {
+      const flag = !h.priced ? '<span class="flag flag-warn">unpriced</span>'
+        : (h.volume24h || 0) < 1000 && (h.valueUsd || 0) > 20 ? '<span class="flag flag-risk">illiquid</span>'
+        : Math.abs(h.change24h || 0) >= 30 ? '<span class="flag flag-warn">volatile</span>'
+        : '<span class="flag flag-ok">ok</span>';
+      return `<tr>
+        <td class="mono small">${shortAddr(h.mint)}</td>
+        <td class="num">${h.amount.toLocaleString(undefined, { maximumFractionDigits: 2 })}</td>
+        <td class="num">${fmtPrice(h.price)}</td>
+        <td class="num">${fmtUsd(h.valueUsd)}</td>
+        <td class="num ${pctClass(h.change24h)}">${fmtPct(h.change24h)}</td>
+        <td class="num">${h.share != null ? h.share.toFixed(1) + '%' : '—'}</td>
+        <td>${flag}</td>
+        <td><button class="btn btn-ghost btn-sm" data-investigate="${h.mint}" type="button">Investigate</button></td>
+      </tr>`;
+    }).join('');
+    body.innerHTML = `
+      <div class="pf-summary">
+        <div><span class="pr-label">Total value (priced)</span><span class="pr-val">${fmtUsd(pf.totalValueUsd)}</span></div>
+        <div><span class="pr-label">SOL balance</span><span class="pr-val">${pf.solBalance.toFixed(4)} SOL (${fmtUsd(pf.solValueUsd)})</span></div>
+        <div><span class="pr-label">Token accounts</span><span class="pr-val">${pf.tokenCount}</span></div>
+        <div><span class="pr-label">Priced by CoinGecko</span><span class="pr-val">${pf.holdings.filter(h => h.priced).length}/${pf.holdings.length}</span></div>
+      </div>
+      <div class="verdict-box" style="margin-bottom:12px"><strong>Agent flags:</strong><ul>${pf.flags.map(f => `<li>${escapeHtml(f.text)}</li>`).join('')}</ul></div>
+      ${pf.holdings.length ? `<div style="overflow-x:auto"><table class="pf-table"><thead><tr><th>Token</th><th class="num">Amount</th><th class="num">Price</th><th class="num">Value</th><th class="num">24h</th><th class="num">Share</th><th>Flag</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>` : '<p class="muted">This wallet holds no SPL tokens.</p>'}`;
+    body.querySelectorAll('[data-investigate]').forEach(btn => {
+      btn.addEventListener('click', () => { investigateToken({ mint: btn.dataset.investigate }); window.scrollTo({ top: 0, behavior: 'smooth' }); });
+    });
+    log('act', `Wallet analysis complete for ${shortAddr(address)}: ${pf.tokenCount} token(s), priced value ${fmtUsd(pf.totalValueUsd)}, ${pf.flags.length} flag(s).`);
+    setAgentStatus('Agent watching', 'live');
+  } catch (err) {
+    body.innerHTML = `<p class="muted">Analysis failed: ${escapeHtml(err.message)}</p><button class="btn btn-ghost btn-sm" id="pfRetry" type="button">Retry analysis</button>`;
+    body.querySelector('#pfRetry')?.addEventListener('click', () => runWalletAnalysis(address));
+    setAgentStatus('Agent watching', 'live');
+  }
+}
+
+// ---------- Guided tour (also drives the demo video) ----------
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+async function runTour() {
+  log('sys', 'Guided tour started.');
+  toast('Tour: the agent scans the long tail…');
+  await runScout();
+  await sleep(1200);
+  const pick = state.scoutTokens[0];
+  if (pick) {
+    toast(`Tour: investigating ${pick.name} live…`);
+    await investigateToken(pick);
+    await sleep(1500);
+    if (state.current) {
+      const { result, scored } = state.current;
+      if (addToWatch({ mint: result.mint, name: result.name, symbol: result.symbol, image: result.image, score: scored.score, verdict: scored.verdict, price: result.price, liquidityUsd: result.liquidityUsd })) {
+        log('act', `Tour: added ${result.symbol} to the watchlist (score ${scored.score}).`);
+        renderInvestigation();
+      }
+      toast('Tour: patrol checks the watchlist…');
+      await patrolOnce();
+    }
+  }
+  toast('Tour: analyzing a demo wallet…');
+  await runWalletAnalysis('vines1vzrYbzLMRdu58ou5XTby4qAqVRLmqo36NKPTg');
+  toast('Tour complete — the agent keeps patrolling your watchlist.', 'good');
+  log('sys', 'Guided tour complete.');
+}
+
+// ---------- Wiring ----------
+function wire() {
+  $('#runScoutBtn').addEventListener('click', runScout);
+  $('#demoBtn').addEventListener('click', runTour);
+  document.querySelectorAll('#scoutChips .chip').forEach(chip => {
+    chip.addEventListener('click', () => {
+      document.querySelectorAll('#scoutChips .chip').forEach(c => c.classList.remove('active'));
+      chip.classList.add('active');
+      state.scoutMode = chip.dataset.mode;
+      runScout();
+    });
+  });
+
+  const doSearch = async () => {
+    const q = $('#searchInput').value.trim();
+    if (!q) return;
+    if (BASE58_RE.test(q)) { investigateToken({ mint: q }); return; }
+    try {
+      const { data } = await cg.search(q);
+      const hit = (data.coins || []).find(c => c.platforms?.solana) || (data.coins || [])[0];
+      if (!hit) { toast('No token found for that search.', 'bad'); return; }
+      investigateToken({ coinId: hit.id, name: hit.name, symbol: hit.symbol });
+    } catch (err) { toast('Search failed: ' + err.message, 'bad'); }
+  };
+  $('#searchBtn').addEventListener('click', doSearch);
+  $('#searchInput').addEventListener('keydown', e => { if (e.key === 'Enter') doSearch(); });
+
+  $('#watchBtn').addEventListener('click', () => {
+    if (!state.current) return;
+    const { result, scored } = state.current;
+    if (addToWatch({ mint: result.mint, name: result.name, symbol: result.symbol, image: result.image, score: scored.score, verdict: scored.verdict, price: result.price, liquidityUsd: result.liquidityUsd })) {
+      toast(`${result.symbol} added to watchlist — patrol is on it.`, 'good');
+      log('act', `Added ${result.symbol} to watchlist at score ${scored.score} (${scored.verdict}).`);
+      renderInvestigation();
+    }
+  });
+
+  $('#exportBtn').addEventListener('click', () => {
+    if (!state.current) return;
+    const md = buildBriefMarkdown(state.current.result, state.current.scored);
+    const blob = new Blob([md], { type: 'text/markdown' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `tailscout-brief-${(state.current.result.symbol || 'token').toLowerCase()}.md`;
+    a.click();
+    URL.revokeObjectURL(a.href);
+    log('act', `Exported research brief for ${state.current.result.symbol}.`);
+  });
+
+  $('#patrolNowBtn').addEventListener('click', async () => { await patrolOnce(); toast('Patrol cycle done.'); });
+  $('#patrolToggle').addEventListener('change', e => {
+    if (e.target.checked) { startPatrol(); $('#patrolSub').textContent = `auto-patrol every ${config.patrolSec}s`; }
+    else { stopPatrol(); $('#patrolSub').textContent = 'patrol paused'; }
+  });
+
+  $('#walletBtn').addEventListener('click', async () => {
+    try {
+      const addr = await connectWallet();
+      $('#walletBtn').textContent = shortAddr(addr);
+      $('#walletInput').value = addr;
+      runWalletAnalysis(addr);
+    } catch (err) { toast(err.message, 'bad'); }
+  });
+  $('#analyzeWalletBtn').addEventListener('click', () => {
+    const addr = $('#walletInput').value.trim();
+    if (addr) runWalletAnalysis(addr);
+  });
+  $('#demoWalletBtn').addEventListener('click', () => {
+    $('#walletInput').value = 'vines1vzrYbzLMRdu58ou5XTby4qAqVRLmqo36NKPTg';
+    runWalletAnalysis('vines1vzrYbzLMRdu58ou5XTby4qAqVRLmqo36NKPTg');
+  });
+
+  // Settings
+  const modal = $('#settingsModal');
+  $('#settingsBtn').addEventListener('click', () => {
+    $('#apiKeyInput').value = config.apiKey;
+    $('#apiKeyType').value = config.keyType;
+    $('#patrolInterval').value = String(config.patrolSec);
+    modal.hidden = false;
+  });
+  $('#settingsCancel').addEventListener('click', () => { modal.hidden = true; });
+  modal.addEventListener('click', e => { if (e.target === modal) modal.hidden = true; });
+  $('#settingsSave').addEventListener('click', () => {
+    config.save({ apiKey: $('#apiKeyInput').value, keyType: $('#apiKeyType').value, patrolSec: Number($('#patrolInterval').value) });
+    modal.hidden = true;
+    renderApiBadge();
+    if ($('#patrolToggle').checked) startPatrol();
+    $('#patrolSub').textContent = `auto-patrol every ${config.patrolSec}s`;
+    toast(config.hasKey ? 'API key saved locally — on-chain data unlocked.' : 'Settings saved (public API mode).', 'good');
+    log('sys', `Settings updated: API mode = ${config.isPro ? 'Analyst/Pro' : config.hasKey ? 'Demo key' : 'Public'}, patrol every ${config.patrolSec}s.`);
+    runScout();
+  });
+  $('#clearCacheBtn').addEventListener('click', () => {
+    import('./config.js').then(m => m.store.clearCache());
+    toast('Cached data cleared.');
+  });
+
+  bus.addEventListener('watchlist', renderWatchlist);
+  bus.addEventListener('alerts', renderAlerts);
+  bus.addEventListener('log', renderLog);
+  bus.addEventListener('stats', renderStats);
+  bus.addEventListener('patrol', e => {
+    if (e.detail.state === 'running') $('#patrolSub').textContent = 'patrolling…';
+    else if ($('#patrolToggle').checked) $('#patrolSub').textContent = `last patrol ${new Date(e.detail.at).toLocaleTimeString()} · every ${config.patrolSec}s`;
+  });
+  window.addEventListener('resize', () => { if (state.current) drawChart($('#priceChart'), state.current.result.chart || []); });
+}
+
+async function init() {
+  renderApiBadge();
+  renderStats();
+  renderWatchlist();
+  renderAlerts();
+  renderLog();
+  wire();
+  log('sys', 'TailScout agent online. Running first scout scan…');
+  await runScout();
+  if (getWatchlist().length) patrolOnce();
+  startPatrol();
+  $('#patrolSub').textContent = `auto-patrol every ${config.patrolSec}s`;
+  // Deep-link: ?mint=<address> auto-investigates (used by the demo tour & sharing)
+  const mint = new URLSearchParams(location.search).get('mint');
+  if (mint && BASE58_RE.test(mint)) investigateToken({ mint });
+}
+
+init();

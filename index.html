@@ -1,0 +1,199 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>TailScout — Autonomous Long-Tail Token Research Agent for Solana</title>
+<meta name="description" content="TailScout is an autonomous AI agent that researches, monitors, scores and acts on long-tail Solana tokens using live CoinGecko API data and Solana on-chain context.">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><circle cx='50' cy='50' r='42' fill='%238b5cf6'/><circle cx='50' cy='50' r='18' fill='%2314f195'/></svg>">
+<link rel="stylesheet" href="css/styles.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <div class="logo" aria-hidden="true"><span class="logo-core"></span></div>
+    <div>
+      <h1>TailScout</h1>
+      <p class="tagline">Autonomous long-tail token research agent · Solana</p>
+    </div>
+  </div>
+  <div class="topbar-actions">
+    <div class="agent-status" id="agentStatus" title="Agent state">
+      <span class="pulse" id="agentPulse"></span>
+      <span id="agentStatusText">Agent idle</span>
+    </div>
+    <span class="badge" id="apiModeBadge" title="CoinGecko API mode">Public API</span>
+    <button class="btn btn-ghost" id="settingsBtn" type="button">⚙ Settings</button>
+    <button class="btn btn-primary" id="walletBtn" type="button">Connect wallet</button>
+  </div>
+</header>
+
+<section class="hero">
+  <div class="hero-text">
+    <h2>An agent that hunts the long tail so you don't have to.</h2>
+    <p>TailScout continuously scans Solana's long tail with live <strong>CoinGecko API</strong> data, runs a full on-chain investigation on every candidate, scores the risk transparently, patrols your watchlist for material changes, and tells you exactly why it decided what it decided.</p>
+    <div class="hero-cta">
+      <button class="btn btn-primary" id="runScoutBtn" type="button">▶ Run scout scan</button>
+      <button class="btn btn-ghost" id="demoBtn" type="button">Watch the 60-second tour</button>
+    </div>
+    <p class="hero-note">No login needed. Wallet connect is read-only and optional. <span class="attrib">Data by CoinGecko API</span></p>
+  </div>
+  <div class="hero-stats" id="heroStats">
+    <div class="stat"><span class="stat-num" id="statScanned">—</span><span class="stat-label">tokens scanned</span></div>
+    <div class="stat"><span class="stat-num" id="statInvestigated">—</span><span class="stat-label">investigations</span></div>
+    <div class="stat"><span class="stat-num" id="statAlerts">—</span><span class="stat-label">alerts fired</span></div>
+    <div class="stat"><span class="stat-num" id="statPatrols">—</span><span class="stat-label">patrol cycles</span></div>
+  </div>
+</section>
+
+<main class="layout">
+  <!-- Scout feed -->
+  <section class="panel" id="scoutPanel" aria-label="Scout feed">
+    <div class="panel-head">
+      <h3>🔭 Scout feed</h3>
+      <span class="panel-sub" id="scoutUpdated">waiting for first scan…</span>
+    </div>
+    <div class="search-row">
+      <input id="searchInput" type="text" placeholder="Paste a Solana mint address or search a token…" autocomplete="off" spellcheck="false">
+      <button class="btn btn-primary" id="searchBtn" type="button">Investigate</button>
+    </div>
+    <div class="chips" id="scoutChips">
+      <button class="chip active" data-mode="scout" type="button">Agent picks</button>
+      <button class="chip" data-mode="trending" type="button">Trending</button>
+      <button class="chip" data-mode="volume" type="button">Top volume</button>
+    </div>
+    <ul class="token-list" id="scoutList"></ul>
+    <p class="panel-foot"><span class="attrib">Data by CoinGecko API</span> · <span id="scoutSource">Solana ecosystem markets</span></p>
+  </section>
+
+  <!-- Investigation -->
+  <section class="panel panel-main" id="investigationPanel" aria-label="Agent investigation">
+    <div class="panel-head">
+      <h3>🕵️ Agent investigation</h3>
+      <span class="panel-sub" id="investigationSub">Pick a token — the agent will research it live</span>
+    </div>
+    <div id="investigationEmpty" class="empty-state">
+      <div class="empty-art" aria-hidden="true">◎</div>
+      <p><strong>No investigation yet.</strong></p>
+      <p>Run a scout scan and click any token, or paste a Solana mint address. The agent will fetch live market data, inspect the mint on-chain, check holder concentration and recent activity, then publish a scored brief with its reasoning.</p>
+    </div>
+    <div id="investigationBody" hidden>
+      <div class="token-hero">
+        <img id="tokImg" alt="" width="44" height="44">
+        <div class="token-hero-text">
+          <h4><span id="tokName">—</span> <span class="tok-sym" id="tokSym"></span></h4>
+          <p class="mono small" id="tokMint">—</p>
+        </div>
+        <div class="score-box">
+          <div class="score-num" id="scoreNum">–</div>
+          <div class="score-verdict" id="scoreVerdict">—</div>
+        </div>
+      </div>
+      <div class="price-row">
+        <div><span class="pr-label">Price</span><span class="pr-val" id="tokPrice">—</span></div>
+        <div><span class="pr-label">24h</span><span class="pr-val" id="tok24h">—</span></div>
+        <div><span class="pr-label">Market cap</span><span class="pr-val" id="tokMcap">—</span></div>
+        <div><span class="pr-label">24h volume</span><span class="pr-val" id="tokVol">—</span></div>
+        <div><span class="pr-label">Liquidity</span><span class="pr-val" id="tokLiq">—</span></div>
+      </div>
+      <canvas id="priceChart" height="120" aria-label="7 day price chart"></canvas>
+      <h5 class="trace-title">Agent trace <span class="panel-sub">— every tool call, in order</span></h5>
+      <ol class="trace" id="agentTrace"></ol>
+      <h5 class="trace-title">Score breakdown</h5>
+      <div id="factorList"></div>
+      <h5 class="trace-title">Agent verdict &amp; reasons</h5>
+      <div class="verdict-box" id="verdictBox"></div>
+      <div class="action-row">
+        <button class="btn btn-primary" id="watchBtn" type="button">＋ Watch this token</button>
+        <button class="btn btn-ghost" id="exportBtn" type="button">Export brief (.md)</button>
+        <a class="btn btn-ghost" id="jupiterLink" href="#" target="_blank" rel="noopener">Swap on Jupiter ↗</a>
+        <a class="btn btn-ghost" id="solscanLink" href="#" target="_blank" rel="noopener">Solscan ↗</a>
+      </div>
+      <p class="panel-foot"><span class="attrib">Data by CoinGecko API</span> · On-chain context via Solana RPC · Not financial advice</p>
+    </div>
+  </section>
+
+  <!-- Watchlist + alerts -->
+  <aside class="panel" id="watchPanel" aria-label="Watchlist and alerts">
+    <div class="panel-head">
+      <h3>👁 Watchlist patrol</h3>
+      <span class="panel-sub" id="patrolSub">patrol idle</span>
+    </div>
+    <ul class="token-list" id="watchList"></ul>
+    <p class="empty-note" id="watchEmpty">Nothing watched yet. Investigate a token and add it — the agent will patrol it for price, liquidity and score changes.</p>
+    <div class="patrol-controls">
+      <button class="btn btn-ghost btn-sm" id="patrolNowBtn" type="button">Patrol now</button>
+      <label class="patrol-toggle"><input type="checkbox" id="patrolToggle" checked> auto-patrol</label>
+    </div>
+    <h5 class="trace-title">Alerts</h5>
+    <ul class="alert-list" id="alertList"></ul>
+    <p class="panel-foot"><span class="attrib">Data by CoinGecko API</span></p>
+  </aside>
+</main>
+
+<!-- Portfolio -->
+<section class="panel portfolio" id="portfolioPanel" aria-label="Wallet portfolio analysis">
+  <div class="panel-head">
+    <h3>🧭 Wallet portfolio analysis</h3>
+    <span class="panel-sub" id="portfolioSub">Read-only. Connect Phantom/Solflare or paste any Solana address.</span>
+  </div>
+  <div class="search-row">
+    <input id="walletInput" type="text" placeholder="Paste a Solana wallet address…" autocomplete="off" spellcheck="false">
+    <button class="btn btn-primary" id="analyzeWalletBtn" type="button">Analyze wallet</button>
+    <button class="btn btn-ghost" id="demoWalletBtn" type="button">Try a demo wallet</button>
+  </div>
+  <div id="portfolioBody"></div>
+  <p class="panel-foot"><span class="attrib">Data by CoinGecko API</span> · Balances via Solana RPC · Read-only, keys never leave your wallet</p>
+</section>
+
+<!-- Agent log -->
+<section class="panel log-panel" aria-label="Agent activity log">
+  <div class="panel-head">
+    <h3>📜 Agent activity log</h3>
+    <span class="panel-sub">Everything the agent observed, decided and did — newest first</span>
+  </div>
+  <ul class="log-list" id="activityLog"></ul>
+</section>
+
+<footer class="footer">
+  <p><strong>TailScout</strong> — built for the CoinGecko × Superteam “Long Tail” hackathon (AI Agents track). <span class="attrib">Data by CoinGecko API</span>. Solana data via public RPC. This tool is for research only and is not financial advice. Always verify on-chain before acting.</p>
+  <p class="small">Open source (MIT) · <a href="https://github.com/zdantea/tailscout" target="_blank" rel="noopener">github.com/zdantea/tailscout</a> · <a href="https://superteam.fun/earn/hackathon/long-tail" target="_blank" rel="noopener">Long Tail hackathon</a></p>
+</footer>
+
+<!-- Settings modal -->
+<div class="modal-backdrop" id="settingsModal" hidden>
+  <div class="modal" role="dialog" aria-labelledby="settingsTitle">
+    <h3 id="settingsTitle">Settings</h3>
+    <p class="small">TailScout works out of the box on CoinGecko's public API. Add your own CoinGecko API key to unlock on-chain pool data (trending/new pools, holder distribution) and higher rate limits. Your key is stored only in this browser's local storage and is sent only to CoinGecko.</p>
+    <label class="field"><span>CoinGecko API key</span>
+      <input id="apiKeyInput" type="password" placeholder="CG-…" autocomplete="off" spellcheck="false">
+    </label>
+    <label class="field"><span>Key type</span>
+      <select id="apiKeyType">
+        <option value="pro">Analyst / Pro key (pro-api.coingecko.com)</option>
+        <option value="demo">Demo key (api.coingecko.com)</option>
+      </select>
+    </label>
+    <label class="field"><span>Patrol interval</span>
+      <select id="patrolInterval">
+        <option value="30">30 seconds</option>
+        <option value="60" selected>60 seconds</option>
+        <option value="120">2 minutes</option>
+        <option value="300">5 minutes</option>
+      </select>
+    </label>
+    <div class="modal-actions">
+      <button class="btn btn-ghost" id="clearCacheBtn" type="button">Clear cached data</button>
+      <span class="spacer"></span>
+      <button class="btn btn-ghost" id="settingsCancel" type="button">Cancel</button>
+      <button class="btn btn-primary" id="settingsSave" type="button">Save</button>
+    </div>
+    <p class="small muted">Hackathon builders: claim a free Analyst key from the Long Tail Builder Kit access form (deadline 12 Dec 23:59 UTC).</p>
+  </div>
+</div>
+
+<div class="toast-wrap" id="toastWrap" aria-live="polite"></div>
+
+<script type="module" src="js/app.js"></script>
+</body>
+</html>

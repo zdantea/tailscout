@@ -1,0 +1,369 @@
+// The TailScout agent: investigation pipeline + transparent scoring engine.
+//
+// Pipeline (Research): market data + mint inspection run in parallel, then
+// liquidity, holder concentration and activity in parallel, then price history.
+// Decision: weighted factor scores → 0–100 score + verdict + reasons.
+// Every step emits a trace event so the UI can show the agent's tool calls.
+
+import { cg, solana } from './api.js';
+import { config } from './config.js';
+
+export const BASE58_RE = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
+
+function dexStatsFromTickers(tickers = []) {
+  const dex = tickers.filter(t => {
+    const name = (t.market?.name || '').toLowerCase();
+    const isDex = ['raydium', 'orca', 'meteora', 'pump.fun', 'pumpswap', 'jupiter', 'phoenix', 'openbook', 'lifinity', 'fluxbeam', 'saros', 'crema', 'invariant', 'goosefx', 'aldrin'].some(d => name.includes(d));
+    return isDex || t.target === 'SOL' || t.target === 'USDC' || t.target === 'USDT';
+  });
+  const volume = dex.reduce((s, t) => s + (t.converted_volume?.usd || 0), 0);
+  const bestTrust = dex.reduce((m, t) => Math.max(m, t.trust_score === 'green' ? 3 : t.trust_score === 'yellow' ? 2 : t.trust_score === 'red' ? 1 : 0), 0);
+  const topDex = [...dex].sort((a, b) => (b.converted_volume?.usd || 0) - (a.converted_volume?.usd || 0))[0];
+  return { volume, pairs: dex.length, bestTrust, topDexName: topDex?.market?.name || null, dexCount: dex.length };
+}
+
+async function investigate(mint, { coinId = null, onTrace = () => {} } = {}) {
+  const trace = [];
+  const mkStep = (id, label) => { const s = { id, label, state: 'running', detail: '' }; trace.push(s); return s; };
+  const done = (s, detail, warn = false) => { s.state = warn ? 'warn' : 'done'; s.detail = detail; onTrace([...trace]); };
+
+  const result = { mint, trace, sources: {} };
+
+  // Create all steps upfront so the trace order is stable while groups run in parallel.
+  const sMarket = mkStep('market', 'Fetching live market data (CoinGecko)');
+  const sMint = mkStep('mint', 'Inspecting mint account on Solana (authority & supply)');
+  const sLiq = mkStep('liquidity', config.isPro ? 'Reading DEX pools (CoinGecko on-chain API)' : 'Estimating liquidity from DEX tickers');
+  const sHolders = mkStep('holders', 'Analyzing holder concentration');
+  const sActivity = mkStep('activity', 'Checking recent on-chain activity');
+  const sChart = mkStep('chart', 'Loading 7-day price history');
+  onTrace([...trace]);
+
+  async function marketStep() {
+    try {
+      const { data, stale } = await cg.contract(mint);
+      result.sources.market = stale ? 'CoinGecko (cached)' : 'CoinGecko';
+      const md = data.market_data || {};
+      result.coinId = data.id;
+      result.name = data.name;
+      result.symbol = (data.symbol || '').toUpperCase();
+      result.image = data.image?.small || data.image?.thumb || '';
+      result.price = md.current_price?.usd ?? null;
+      result.change24h = md.price_change_percentage_24h ?? null;
+      result.change7d = md.price_change_percentage_7d ?? null;
+      result.change30d = md.price_change_percentage_30d ?? null;
+      result.marketCap = md.market_cap?.usd ?? null;
+      result.fdv = md.fully_diluted_valuation?.usd ?? null;
+      result.volume24h = md.total_volume?.usd ?? null;
+      result.circulating = md.circulating_supply ?? null;
+      result.athChange = md.ath_change_percentage?.usd ?? null;
+      result.description = (data.description?.en || '').replace(/<[^>]+>/g, '').slice(0, 600);
+      result.homepage = data.links?.homepage?.find(Boolean) || '';
+      result.twitter = data.links?.twitter_screen_name ? `https://x.com/${data.links.twitter_screen_name}` : '';
+      result.dex = dexStatsFromTickers(data.tickers || []);
+      done(sMarket, `${result.name} (${result.symbol}) · ${result.dex.pairs} DEX pairs · top venue ${result.dex.topDexName || 'n/a'}`);
+    } catch (err) {
+      try {
+        const { data } = await cg.tokenPrice([mint]);
+        const p = data[mint.toLowerCase()] || data[mint] || {};
+        result.price = p.usd ?? null;
+        result.marketCap = p.usd_market_cap ?? null;
+        result.volume24h = p.usd_24h_vol ?? null;
+        result.change24h = p.usd_24h_change ?? null;
+        result.name = coinId || 'Unknown token';
+        result.symbol = '';
+        result.dex = { volume: 0, pairs: 0, bestTrust: 0, topDexName: null, dexCount: 0 };
+        result.sources.market = 'CoinGecko token_price';
+        done(sMarket, `Contract lookup failed (${err.message}); using token price endpoint`, true);
+      } catch (err2) {
+        result.dex = { volume: 0, pairs: 0, bestTrust: 0, topDexName: null, dexCount: 0 };
+        done(sMarket, `Market data unavailable: ${err2.message}`, true);
+      }
+    }
+  }
+
+  async function mintStep() {
+    try {
+      const info = await solana.mintInfo(mint);
+      const parsed = info?.value?.data?.parsed?.info;
+      if (parsed) {
+        result.mintAuthority = parsed.mintAuthority ?? null;
+        result.freezeAuthority = parsed.freezeAuthority ?? null;
+        result.decimals = parsed.decimals;
+        result.sources.mint = 'Solana RPC getAccountInfo';
+        const flags = [];
+        if (result.mintAuthority) flags.push('mint authority ACTIVE (supply can inflate)');
+        if (result.freezeAuthority) flags.push('freeze authority ACTIVE (accounts can be frozen)');
+        done(sMint, flags.length ? flags.join(' · ') : 'Mint & freeze authority both revoked', flags.length > 0);
+      } else {
+        done(sMint, 'Mint account not parseable (non-standard token program?)', true);
+      }
+    } catch (err) {
+      done(sMint, `Mint inspection failed: ${err.message}`, true);
+    }
+  }
+
+  async function liquidityStep() {
+    result.liquidityUsd = null;
+    if (config.isPro) {
+      try {
+        const { data } = await cg.tokenPools(mint);
+        const pools = data?.data || [];
+        result.pools = pools.slice(0, 8).map(p => ({
+          name: p.attributes?.name,
+          dex: p.relationships?.dex?.data?.id,
+          reserveUsd: Number(p.attributes?.reserve_in_usd || 0),
+          volume24h: Number(p.attributes?.volume_usd?.h24 || 0),
+          txns24h: (p.attributes?.transactions?.h24?.buys || 0) + (p.attributes?.transactions?.h24?.sells || 0),
+        }));
+        result.liquidityUsd = result.pools.reduce((sum, p) => sum + p.reserveUsd, 0);
+        result.sources.liquidity = 'CoinGecko on-chain pools';
+        done(sLiq, `${result.pools.length} pools · total reserve $${Math.round(result.liquidityUsd).toLocaleString()}`);
+        return;
+      } catch (err) {
+        done(sLiq, `Pool read failed (${err.message}); falling back to ticker estimate`, true);
+      }
+    }
+    result.liquidityUsd = result.dex?.volume || 0;
+    result.liquidityEstimated = true;
+    result.sources.liquidity = 'Estimated from CoinGecko DEX ticker volume';
+    done(sLiq, `DEX 24h volume $${Math.round(result.liquidityUsd).toLocaleString()} across ${result.dex?.pairs || 0} pairs (add an Analyst key for true pool reserves)`);
+  }
+
+  async function holdersStep() {
+    result.holders = null;
+    if (config.isPro) {
+      try {
+        const { data } = await cg.tokenInfo(mint);
+        const attr = data?.data?.attributes || {};
+        const dist = attr.holders?.distribution_percentage || {};
+        result.holders = {
+          count: attr.holders?.count ?? null,
+          top10: dist.top_10 != null ? Number(dist.top_10) : null,
+          gtScore: attr.gt_score ?? null,
+          source: 'CoinGecko on-chain token info',
+        };
+        result.sources.holders = result.holders.source;
+        done(sHolders, `${result.holders.count?.toLocaleString() ?? '?'} holders · top 10 hold ${result.holders.top10?.toFixed(1) ?? '?'}% · GT score ${result.holders.gtScore ?? 'n/a'}`);
+        return;
+      } catch (err) {
+        done(sHolders, `Holder info failed (${err.message}); trying Solana RPC…`, true);
+      }
+    }
+    try {
+      const largest = await solana.largestAccounts(mint);
+      const accounts = largest?.value || [];
+      const supply = await solana.tokenSupply(mint);
+      const total = Number(supply?.value?.uiAmount || 0);
+      if (accounts.length && total > 0) {
+        const top10 = accounts.slice(0, 10).reduce((sum, a) => sum + Number(a.uiAmount || 0), 0);
+        const top1 = Number(accounts[0]?.uiAmount || 0);
+        result.holders = {
+          count: null,
+          top10: (top10 / total) * 100,
+          top1: (top1 / total) * 100,
+          source: 'Solana RPC getTokenLargestAccounts',
+        };
+        result.sources.holders = result.holders.source;
+        done(sHolders, `Top 10 accounts hold ${result.holders.top10.toFixed(1)}% of supply (largest single: ${result.holders.top1.toFixed(1)}%)`);
+      } else {
+        done(sHolders, 'Holder data unavailable right now (RPC throttled) — excluded from score', true);
+      }
+    } catch (err) {
+      done(sHolders, `Holder analysis unavailable: ${err.message} — excluded from score`, true);
+    }
+  }
+
+  async function activityStep() {
+    try {
+      const sigs = await solana.signatures(mint, 20);
+      const now = Math.floor(Date.now() / 1000);
+      const recent = (sigs || []).filter(x => x.blockTime && now - x.blockTime < 3600).length;
+      const last = sigs?.[0]?.blockTime ? new Date(sigs[0].blockTime * 1000) : null;
+      result.activity = { lastHourTx: recent, sampled: (sigs || []).length, lastTxAt: last?.toISOString() || null };
+      result.sources.activity = 'Solana RPC getSignaturesForAddress';
+      done(sActivity, `${recent} txs in the last hour (sample of ${result.activity.sampled}) · last activity ${last ? last.toLocaleTimeString() : 'unknown'}`);
+    } catch (err) {
+      result.activity = null;
+      done(sActivity, `Activity check failed: ${err.message}`, true);
+    }
+  }
+
+  async function chartStep() {
+    if (!result.coinId) { done(sChart, 'No CoinGecko coin id — chart skipped', true); result.chart = []; return; }
+    try {
+      const { data } = await cg.marketChart(result.coinId, 7);
+      result.chart = (data.prices || []).map(([t, p]) => ({ t, p }));
+      const vols = (data.total_volumes || []).map(([, v]) => v);
+      result.volumeTrend = vols.length > 4 ? vols[vols.length - 1] / (vols.reduce((a, b) => a + b, 0) / vols.length) : null;
+      done(sChart, `${result.chart.length} price points · volume vs 7d average: ${result.volumeTrend ? result.volumeTrend.toFixed(2) + '×' : 'n/a'}`);
+    } catch (err) {
+      result.chart = [];
+      done(sChart, `Price history failed: ${err.message}`, true);
+    }
+  }
+
+  await Promise.all([marketStep(), mintStep()]);
+  await Promise.all([liquidityStep(), holdersStep(), activityStep()]);
+  await chartStep();
+
+  result.investigatedAt = new Date().toISOString();
+  return result;
+}
+
+// ---- Scoring engine (Decide) ----
+// Transparent weighted factors. Each factor returns 0–100 plus a plain-English
+// note and the data source. Missing factors are excluded and weights rebalanced,
+// and the brief says so — the agent never hides a data gap.
+
+function clamp(v, lo = 0, hi = 100) { return Math.max(lo, Math.min(hi, v)); }
+function logScore(value, good, great) {
+  if (!value || value <= 0) return 0;
+  const s = (Math.log10(value) - Math.log10(good)) / (Math.log10(great) - Math.log10(good));
+  return clamp(s * 100);
+}
+
+export function scoreInvestigation(r) {
+  const factors = [];
+
+  // Liquidity depth (25)
+  {
+    const liq = r.liquidityUsd || 0;
+    let score = logScore(liq, 5_000, 2_000_000);
+    if (r.liquidityEstimated) score = Math.min(score, 70); // volume proxy is weaker evidence
+    const pairs = r.dex?.pairs || (r.pools?.length || 0);
+    if (pairs >= 5) score = clamp(score + 8);
+    if (pairs === 0) score = Math.min(score, 10);
+    factors.push({
+      id: 'liquidity', label: 'Liquidity depth', weight: 25, score: Math.round(score),
+      note: r.liquidityEstimated
+        ? `Estimated from DEX 24h volume ($${Math.round(liq).toLocaleString()}) across ${pairs} pairs. Add an Analyst key for true pool reserves.`
+        : `Total pool reserves $${Math.round(liq).toLocaleString()} across ${pairs} pools.`,
+      source: r.sources.liquidity || 'CoinGecko',
+    });
+  }
+
+  // Market health (20): size, FDV discipline, turnover
+  {
+    const mc = r.marketCap || 0;
+    const sizeScore = logScore(mc, 50_000, 100_000_000);
+    let fdvScore = 60;
+    if (r.fdv && mc) {
+      const ratio = r.fdv / mc;
+      fdvScore = ratio <= 1.2 ? 95 : ratio <= 2 ? 75 : ratio <= 5 ? 50 : ratio <= 10 ? 30 : 12;
+    }
+    const turnover = mc > 0 ? (r.volume24h || 0) / mc : 0;
+    const turnScore = turnover >= 0.05 && turnover <= 1.5 ? 85 : turnover > 0.01 ? 55 : turnover > 0 ? 30 : 5;
+    const score = Math.round(sizeScore * 0.45 + fdvScore * 0.3 + turnScore * 0.25);
+    factors.push({
+      id: 'market', label: 'Market health', weight: 20, score,
+      note: `Market cap $${Math.round(mc).toLocaleString()} · FDV/MC ${r.fdv && mc ? (r.fdv / mc).toFixed(2) + '×' : 'n/a'} · 24h turnover ${(turnover * 100).toFixed(1)}% of market cap.`,
+      source: 'CoinGecko market data',
+    });
+  }
+
+  // Holder concentration (20) — only when data exists
+  if (r.holders && r.holders.top10 != null) {
+    const t = r.holders.top10;
+    const score = t <= 15 ? 95 : t <= 25 ? 80 : t <= 40 ? 60 : t <= 55 ? 40 : t <= 70 ? 22 : 8;
+    factors.push({
+      id: 'holders', label: 'Holder distribution', weight: 20, score,
+      note: `Top 10 holders control ${t.toFixed(1)}% of supply${r.holders.count ? ` · ${r.holders.count.toLocaleString()} holders total` : ''}${r.holders.gtScore ? ` · GT score ${r.holders.gtScore}` : ''}.`,
+      source: r.holders.source,
+    });
+  }
+
+  // Authority risk (15)
+  {
+    let score = 100; const notes = [];
+    if (r.mintAuthority) { score -= 45; notes.push('mint authority active — supply can be inflated'); }
+    if (r.freezeAuthority) { score -= 30; notes.push('freeze authority active — token accounts can be frozen'); }
+    if (r.mintAuthority === undefined && r.freezeAuthority === undefined) {
+      factors.push({ id: 'authority', label: 'Mint authority', weight: 15, score: 50, note: 'Authority state could not be read; scored neutral. Verify on Solscan.', source: 'Solana RPC (unavailable)' });
+    } else {
+      factors.push({
+        id: 'authority', label: 'Mint authority', weight: 15, score: clamp(score),
+        note: notes.length ? notes.join('; ') + '.' : 'Mint and freeze authority both revoked — supply is fixed and accounts cannot be frozen.',
+        source: 'Solana RPC getAccountInfo',
+      });
+    }
+  }
+
+  // Momentum sanity (10): reward steady interest, penalize vertical pumps & death spirals
+  {
+    const c24 = r.change24h ?? 0; const c7 = r.change7d ?? 0;
+    let score = 55;
+    if (c24 > 300) score = 15; else if (c24 > 150) score = 30; else if (c24 > 60) score = 45;
+    else if (c24 >= 5 && c24 <= 60) score = 80; else if (c24 >= -10 && c24 < 5) score = 65;
+    else if (c24 >= -30) score = 45; else if (c24 >= -60) score = 25; else score = 10;
+    if (c7 < -70) score = Math.min(score, 20);
+    if (r.volumeTrend && r.volumeTrend > 2.5 && c24 > 100) score = Math.min(score, 35);
+    factors.push({
+      id: 'momentum', label: 'Momentum sanity', weight: 10, score,
+      note: `24h ${c24 >= 0 ? '+' : ''}${c24.toFixed(1)}% · 7d ${c7 >= 0 ? '+' : ''}${c7.toFixed(1)}%${r.volumeTrend ? ` · volume ${r.volumeTrend.toFixed(2)}× 7d average` : ''}. Extreme vertical moves are penalized as manipulation-prone.`,
+      source: 'CoinGecko market data',
+    });
+  }
+
+  // On-chain activity (10)
+  if (r.activity) {
+    const h = r.activity.lastHourTx;
+    const score = h >= 15 ? 90 : h >= 8 ? 75 : h >= 4 ? 60 : h >= 2 ? 45 : h >= 1 ? 30 : 12;
+    factors.push({
+      id: 'activity', label: 'On-chain activity', weight: 10, score,
+      note: `${h} transactions touching this mint in the last hour (sampled). Dormant mints score low.`,
+      source: 'Solana RPC getSignaturesForAddress',
+    });
+  }
+
+  const totalWeight = factors.reduce((s, f) => s + f.weight, 0);
+  const score = Math.round(factors.reduce((s, f) => s + f.score * f.weight, 0) / totalWeight);
+  const verdict = score >= 75 ? 'Strong' : score >= 55 ? 'Watch' : score >= 35 ? 'Caution' : 'Avoid';
+
+  const reasons = [];
+  const sorted = [...factors].sort((a, b) => b.score - a.score);
+  for (const f of sorted.slice(0, 2)) if (f.score >= 65) reasons.push(`✅ ${f.label}: ${f.note}`);
+  for (const f of [...factors].sort((a, b) => a.score - b.score).slice(0, 3)) if (f.score < 45) reasons.push(`⚠️ ${f.label}: ${f.note}`);
+  if (!r.holders) reasons.push('ℹ️ Holder distribution was unavailable this run and was excluded from the score. Add a CoinGecko Analyst key in Settings for full holder analytics.');
+  if (r.liquidityEstimated) reasons.push('ℹ️ Liquidity is estimated from DEX volume. With an Analyst key the agent reads true pool reserves.');
+
+  const action = verdict === 'Strong'
+    ? 'Agent action: add to watchlist with tight alert thresholds; fundamentals support continued monitoring.'
+    : verdict === 'Watch'
+      ? 'Agent action: watchlist candidate. Monitor liquidity and holder shifts before any decision.'
+      : verdict === 'Caution'
+        ? 'Agent action: no position. Keep on radar only if the weak factors improve.'
+        : 'Agent action: avoid. Risk factors dominate; revisit only on material change.';
+
+  return { score, verdict, factors, reasons, action };
+}
+
+export function buildBriefMarkdown(r, scored) {
+  const fmt$ = v => v == null ? 'n/a' : '$' + Math.round(v).toLocaleString();
+  const lines = [
+    `# TailScout Brief — ${r.name || 'Token'} (${r.symbol || ''})`,
+    ``,
+    `**Mint:** \`${r.mint}\`  `,
+    `**Score:** ${scored.score}/100 · **Verdict:** ${scored.verdict}  `,
+    `**Investigated:** ${new Date(r.investigatedAt).toUTCString()}`,
+    ``,
+    `## Market snapshot (Data by CoinGecko API)`,
+    `- Price: ${r.price != null ? '$' + r.price : 'n/a'} (24h ${r.change24h?.toFixed(1) ?? 'n/a'}%, 7d ${r.change7d?.toFixed(1) ?? 'n/a'}%)`,
+    `- Market cap: ${fmt$(r.marketCap)} · FDV: ${fmt$(r.fdv)} · 24h volume: ${fmt$(r.volume24h)}`,
+    `- Liquidity: ${fmt$(r.liquidityUsd)}${r.liquidityEstimated ? ' (estimated from DEX volume)' : ' (pool reserves)'}`,
+    ``,
+    `## Score breakdown`,
+    ...scored.factors.map(f => `- **${f.label}** — ${f.score}/100 (weight ${f.weight}): ${f.note} _[${f.source}]_`),
+    ``,
+    `## Reasons`,
+    ...scored.reasons.map(x => `- ${x}`),
+    ``,
+    `## Agent action`,
+    scored.action,
+    ``,
+    `---`,
+    `Generated by TailScout · Data by CoinGecko API · Solana RPC for on-chain context · Not financial advice.`,
+  ];
+  return lines.join('\n');
+}
+
+export { investigate };
