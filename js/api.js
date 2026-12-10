@@ -92,6 +92,7 @@ async function cgFetch(path, { ttl = 60_000, retries = 2 } = {}) {
 }
 
 export const cg = {
+  ping: () => cgFetch('/ping', { ttl: 30_000 }),
   trending: () => cgFetch('/search/trending', { ttl: 120_000 }),
   solanaMarkets: (perPage = 50) =>
     cgFetch(`/coins/markets?vs_currency=usd&category=solana-ecosystem&order=volume_desc&per_page=${perPage}&page=1&price_change_percentage=24h,7d`, { ttl: 60_000 }),
