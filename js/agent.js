@@ -5,8 +5,8 @@
 // Decision: weighted factor scores → 0–100 score + verdict + reasons.
 // Every step emits a trace event so the UI can show the agent's tool calls.
 
-import { cg, solana } from './api.js';
-import { config } from './config.js';
+import { cg, solana } from './api.js?v=20261210c';
+import { config } from './config.js?v=20261210c';
 
 export const BASE58_RE = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
 
