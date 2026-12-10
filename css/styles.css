@@ -199,3 +199,17 @@ a:hover{text-decoration:underline}
   .pf-summary{grid-template-columns:repeat(2,1fr)}
   .topbar{flex-wrap:wrap}
 }
+
+/* strengthening: provenance, peers, movement, decision record, alerts */
+.score-coverage{font-size:.68rem;color:var(--muted);margin-top:3px;letter-spacing:.2px}
+.price-source{font-size:.74rem;color:var(--faint);margin:2px 0 6px}
+.cite-link{font-size:.76rem;white-space:nowrap}
+.peer-rank{font-size:.84rem;color:var(--muted);margin:4px 0 8px}
+.movement-list,.citation-list{margin:6px 0 10px;padding-left:18px;font-size:.86rem}
+.movement-list li,.citation-list li{margin:4px 0}
+.decision-list{margin:6px 0 10px;padding-left:20px;font-size:.86rem}
+.decision-list li{margin:4px 0}
+.newpool-brief{background:rgba(56,225,255,.07);border:1px solid rgba(56,225,255,.35);border-radius:10px;padding:10px 12px;font-size:.84rem;margin:0 0 10px;line-height:1.5}
+.alert-banner{border-radius:10px;padding:10px 12px;font-size:.85rem;margin:0 0 10px;line-height:1.5;border:1px solid var(--amber);background:rgba(255,180,84,.10)}
+.alert-banner.bad{border-color:var(--red);background:rgba(255,92,122,.10)}
+.alert-banner.good{border-color:var(--green);background:rgba(20,241,149,.08)}
