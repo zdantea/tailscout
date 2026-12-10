@@ -36,12 +36,19 @@ async function investigate(mint, { coinId = null, onTrace = () => {} } = {}) {
   const sHolders = mkStep('holders', 'Analyzing holder concentration');
   const sActivity = mkStep('activity', 'Checking recent on-chain activity');
   const sChart = mkStep('chart', 'Loading 7-day price history');
+  const sPeers = mkStep('peers', 'Benchmarking against same-category peers');
+  const sMove = mkStep('movement', 'Explaining the 24h move (movement context)');
   onTrace([...trace]);
+  result.citations = [];
+  const cite = (label, value, source, endpoint, fetchedAt, link = '') =>
+    result.citations.push({ label, value, source, endpoint, fetchedAt: fetchedAt || Date.now(), link });
 
   async function marketStep() {
     try {
-      const { data, stale } = await cg.contract(mint);
+      const { data, stale, fetchedAt, endpoint } = await cg.contract(mint);
       result.sources.market = stale ? 'CoinGecko (cached)' : 'CoinGecko';
+      result.categories = data.categories || [];
+      result.marketFetchedAt = fetchedAt; result.marketEndpoint = endpoint;
       const md = data.market_data || {};
       result.coinId = data.id;
       result.name = data.name;
@@ -60,6 +67,8 @@ async function investigate(mint, { coinId = null, onTrace = () => {} } = {}) {
       result.homepage = data.links?.homepage?.find(Boolean) || '';
       result.twitter = data.links?.twitter_screen_name ? `https://x.com/${data.links.twitter_screen_name}` : '';
       result.dex = dexStatsFromTickers(data.tickers || []);
+      const cgLink = result.coinId ? `https://www.coingecko.com/en/coins/${result.coinId}` : '';
+      cite('Price / market cap / FDV / 24h volume', `$${result.price ?? 'n/a'} · MC $${Math.round(result.marketCap || 0).toLocaleString()}`, 'CoinGecko contract endpoint', endpoint, fetchedAt, cgLink);
       done(sMarket, `${result.name} (${result.symbol}) · ${result.dex.pairs} DEX pairs · top venue ${result.dex.topDexName || 'n/a'}`);
     } catch (err) {
       try {
@@ -90,6 +99,7 @@ async function investigate(mint, { coinId = null, onTrace = () => {} } = {}) {
         result.freezeAuthority = parsed.freezeAuthority ?? null;
         result.decimals = parsed.decimals;
         result.sources.mint = 'Solana RPC getAccountInfo';
+        cite('Mint / freeze authority', result.mintAuthority ? 'mint authority ACTIVE' : 'mint authority revoked', 'Solana RPC getAccountInfo', 'getAccountInfo', Date.now(), `https://solscan.io/token/${mint}`);
         const flags = [];
         if (result.mintAuthority) flags.push('mint authority ACTIVE (supply can inflate)');
         if (result.freezeAuthority) flags.push('freeze authority ACTIVE (accounts can be frozen)');
@@ -106,7 +116,8 @@ async function investigate(mint, { coinId = null, onTrace = () => {} } = {}) {
     result.liquidityUsd = null;
     if (config.isPro) {
       try {
-        const { data } = await cg.tokenPools(mint);
+        const { data, fetchedAt, endpoint } = await cg.tokenPools(mint);
+        result.poolsFetchedAt = fetchedAt; result.poolsEndpoint = endpoint;
         const pools = data?.data || [];
         result.pools = pools.slice(0, 8).map(p => ({
           name: p.attributes?.name,
@@ -117,6 +128,7 @@ async function investigate(mint, { coinId = null, onTrace = () => {} } = {}) {
         }));
         result.liquidityUsd = result.pools.reduce((sum, p) => sum + p.reserveUsd, 0);
         result.sources.liquidity = 'CoinGecko on-chain pools';
+        cite('Liquidity (pool reserves)', `$${Math.round(result.liquidityUsd).toLocaleString()} across ${result.pools.length} pools`, 'CoinGecko on-chain pools', endpoint, fetchedAt, `https://www.geckoterminal.com/solana/tokens/${mint}`);
         done(sLiq, `${result.pools.length} pools · total reserve $${Math.round(result.liquidityUsd).toLocaleString()}`);
         return;
       } catch (err) {
@@ -126,6 +138,7 @@ async function investigate(mint, { coinId = null, onTrace = () => {} } = {}) {
     result.liquidityUsd = result.dex?.volume || 0;
     result.liquidityEstimated = true;
     result.sources.liquidity = 'Estimated from CoinGecko DEX ticker volume';
+    cite('Liquidity (estimated)', `DEX 24h volume $${Math.round(result.liquidityUsd).toLocaleString()}`, 'CoinGecko tickers (estimate, no Analyst key)', result.marketEndpoint || '/coins/solana/contract/{mint}', result.marketFetchedAt);
     done(sLiq, `DEX 24h volume $${Math.round(result.liquidityUsd).toLocaleString()} across ${result.dex?.pairs || 0} pairs (add an Analyst key for true pool reserves)`);
   }
 
@@ -133,7 +146,8 @@ async function investigate(mint, { coinId = null, onTrace = () => {} } = {}) {
     result.holders = null;
     if (config.isPro) {
       try {
-        const { data } = await cg.tokenInfo(mint);
+        const { data, fetchedAt, endpoint } = await cg.tokenInfo(mint);
+        result.holdersFetchedAt = fetchedAt; result.holdersEndpoint = endpoint;
         const attr = data?.data?.attributes || {};
         const dist = attr.holders?.distribution_percentage || {};
         result.holders = {
@@ -143,7 +157,8 @@ async function investigate(mint, { coinId = null, onTrace = () => {} } = {}) {
           source: 'CoinGecko on-chain token info',
         };
         result.sources.holders = result.holders.source;
-        done(sHolders, `${result.holders.count?.toLocaleString() ?? '?'} holders · top 10 hold ${result.holders.top10?.toFixed(1) ?? '?'}% · GT score ${result.holders.gtScore ?? 'n/a'}`);
+        cite('Holder distribution', `top-10 accounts ${result.holders.top10?.toFixed(1) ?? '?'}% · ${result.holders.count?.toLocaleString() ?? '?'} holders`, 'CoinGecko on-chain token info', endpoint, fetchedAt);
+        done(sHolders, `${result.holders.count?.toLocaleString() ?? '?'} holders · observed top-10 account concentration ${result.holders.top10?.toFixed(1) ?? '?'}% · GT score ${result.holders.gtScore ?? 'n/a'}`);
         return;
       } catch (err) {
         done(sHolders, `Holder info failed (${err.message}); trying Solana RPC…`, true);
@@ -164,7 +179,8 @@ async function investigate(mint, { coinId = null, onTrace = () => {} } = {}) {
           source: 'Solana RPC getTokenLargestAccounts',
         };
         result.sources.holders = result.holders.source;
-        done(sHolders, `Top 10 accounts hold ${result.holders.top10.toFixed(1)}% of supply (largest single: ${result.holders.top1.toFixed(1)}%)`);
+        cite('Holder distribution', `observed top-10 account concentration ${result.holders.top10.toFixed(1)}%`, 'Solana RPC getTokenLargestAccounts', 'getTokenLargestAccounts', Date.now(), `https://solscan.io/token/${mint}#holders`);
+        done(sHolders, `Observed top-10 token-account concentration ${result.holders.top10.toFixed(1)}% of supply (largest single account: ${result.holders.top1.toFixed(1)}%; accounts include pools/programs, not only wallets)`);
       } else {
         done(sHolders, 'Holder data unavailable right now (RPC throttled) — excluded from score', true);
       }
@@ -181,6 +197,7 @@ async function investigate(mint, { coinId = null, onTrace = () => {} } = {}) {
       const last = sigs?.[0]?.blockTime ? new Date(sigs[0].blockTime * 1000) : null;
       result.activity = { lastHourTx: recent, sampled: (sigs || []).length, lastTxAt: last?.toISOString() || null };
       result.sources.activity = 'Solana RPC getSignaturesForAddress';
+      cite('On-chain activity', `${recent} txs in last hour`, 'Solana RPC getSignaturesForAddress', 'getSignaturesForAddress', Date.now(), `https://solscan.io/token/${mint}`);
       done(sActivity, `${recent} txs in the last hour (sample of ${result.activity.sampled}) · last activity ${last ? last.toLocaleTimeString() : 'unknown'}`);
     } catch (err) {
       result.activity = null;
@@ -202,9 +219,92 @@ async function investigate(mint, { coinId = null, onTrace = () => {} } = {}) {
     }
   }
 
+  const GENERIC_CATS = new Set(['Solana Ecosystem', 'Made in USA', 'GMCI Index', 'GMCI DeFi Index', 'Unichain Ecosystem']);
+  async function peersStep() {
+    result.peers = null;
+    try {
+      const cats = (result.categories || []).filter(c => !GENERIC_CATS.has(c));
+      if (!result.coinId || !cats.length) { done(sPeers, 'No specific CoinGecko category for this token — peer benchmark skipped', true); return; }
+      const { data: list } = await cg.categoriesList();
+      const byName = Object.fromEntries((list || []).map(c => [c.name, c.category_id]));
+      const catName = cats.find(c => byName[c]) || cats[0];
+      const catId = byName[catName];
+      if (!catId) { done(sPeers, `Category "${catName}" has no markets id — benchmark skipped`, true); return; }
+      const { data, fetchedAt, endpoint } = await cg.categoryMarkets(catId, 12);
+      const rows = (data || []).filter(c => c.id !== result.coinId).slice(0, 5).map(c => ({
+        id: c.id, name: c.name, symbol: (c.symbol || '').toUpperCase(),
+        marketCap: c.market_cap ?? null, volume24h: c.total_volume ?? null,
+        change24h: c.price_change_percentage_24h_in_currency ?? c.price_change_percentage_24h ?? null,
+      }));
+      if (!rows.length) { done(sPeers, 'No peers returned for this category', true); return; }
+      const all = [...rows.map(p => p.marketCap || 0), result.marketCap || 0].sort((a, b) => b - a);
+      const rank = all.indexOf(result.marketCap || 0) + 1;
+      const wSum = rows.reduce((s, p) => s + (p.marketCap || 0), 0);
+      const catMove = wSum > 0 ? rows.reduce((s, p) => s + (p.change24h || 0) * (p.marketCap || 0), 0) / wSum : null;
+      result.peers = { category: catName, categoryId: catId, rows, selfRank: rank, of: rows.length + 1, categoryMove24h: catMove, fetchedAt, endpoint };
+      cite('Peer benchmark', `#${rank} of ${rows.length + 1} by market cap in ${catName}`, 'CoinGecko category markets', endpoint, fetchedAt, `https://www.coingecko.com/en/categories/${catId}`);
+      done(sPeers, `${result.symbol} ranks #${rank} of ${rows.length + 1} by market cap among ${catName} peers · category 24h move ${catMove != null ? catMove.toFixed(1) + '%' : 'n/a'} (market-cap weighted)`);
+    } catch (err) {
+      done(sPeers, `Peer benchmark unavailable: ${err.message} — investigation continues without it`, true);
+    }
+  }
+
+  async function movementStep() {
+    result.movement = null;
+    const chg = result.change24h;
+    if (chg == null || Math.abs(chg) < 15) { done(sMove, `24h move ${chg != null ? chg.toFixed(1) + '%' : 'n/a'} is below the ±15% explanation threshold`); return; }
+    const claims = [];
+    try {
+      if (result.peers?.categoryMove24h != null) {
+        const cm = result.peers.categoryMove24h;
+        claims.push({
+          text: `The move coincided with a ${cm >= 0 ? '+' : ''}${cm.toFixed(1)}% market-cap-weighted 24h move across ${result.peers.category} peers — ${Math.sign(cm) === Math.sign(chg) ? 'the token moved with its category' : 'the token moved against its category'}.`,
+          source: 'CoinGecko category markets', endpoint: result.peers.endpoint, fetchedAt: result.peers.fetchedAt,
+        });
+      }
+      if (result.volumeTrend) {
+        claims.push({
+          text: `Trading volume is ${result.volumeTrend.toFixed(2)}× its 7-day average, ${result.volumeTrend > 1.5 ? 'consistent with elevated attention during the move' : 'without an unusual volume surge'}.`,
+          source: 'CoinGecko market_chart (7d)', endpoint: result.coinId ? `/coins/${result.coinId}/market_chart` : 'market_chart', fetchedAt: Date.now(),
+        });
+      }
+      if (result.pools?.length) {
+        const tx = result.pools.reduce((s, p) => s + (p.txns24h || 0), 0);
+        claims.push({
+          text: `Its top pools recorded ${tx.toLocaleString()} trades in 24h across ${result.pools.length} pools.`,
+          source: 'CoinGecko on-chain pools', endpoint: result.poolsEndpoint || '/onchain/networks/solana/tokens/{mint}/pools', fetchedAt: result.poolsFetchedAt || Date.now(),
+        });
+      }
+      if (config.isPro && result.coinId) {
+        try {
+          const { data, fetchedAt, endpoint } = await cg.insights(result.coinId);
+          const items = Array.isArray(data) ? data : [];
+          const fresh = items.filter(i => Date.now() - new Date(i.posted_at).getTime() < 72 * 3600 * 1000).slice(0, 2);
+          for (const i of fresh) {
+            claims.push({
+              text: `CoinGecko AI Coin Insight (${new Date(i.posted_at).toLocaleString()}): “${i.title}” — ${String(i.description || '').slice(0, 220)}`,
+              source: 'CoinGecko Coin Insights (AI-generated, Analyst)', endpoint, fetchedAt,
+            });
+          }
+          if (!fresh.length) claims.push({ text: 'No fresh CoinGecko Coin Insight (last 72h) covers this token.', source: 'CoinGecko Coin Insights', endpoint, fetchedAt });
+        } catch (err) {
+          claims.push({ text: `Coin Insights unavailable this run (${err.message}); context above is from market/pool data only.`, source: 'CoinGecko Coin Insights', endpoint: '/insights', fetchedAt: Date.now() });
+        }
+      } else if (!config.isPro) {
+        claims.push({ text: 'Add a CoinGecko Analyst key in Settings to include AI Coin Insights in this explanation.', source: 'TailScout', endpoint: '/insights (Analyst)', fetchedAt: Date.now() });
+      }
+      result.movement = { change24h: chg, claims };
+      done(sMove, `${claims.length} cited context point(s) for the ${chg >= 0 ? '+' : ''}${chg.toFixed(1)}% 24h move (correlation, not proven cause)`);
+    } catch (err) {
+      done(sMove, `Movement context unavailable: ${err.message}`, true);
+    }
+  }
+
   await Promise.all([marketStep(), mintStep()]);
   await Promise.all([liquidityStep(), holdersStep(), activityStep()]);
   await chartStep();
+  await peersStep();
+  await movementStep();
 
   result.investigatedAt = new Date().toISOString();
   return result;
@@ -267,7 +367,7 @@ export function scoreInvestigation(r) {
     const score = t <= 15 ? 95 : t <= 25 ? 80 : t <= 40 ? 60 : t <= 55 ? 40 : t <= 70 ? 22 : 8;
     factors.push({
       id: 'holders', label: 'Holder distribution', weight: 20, score,
-      note: `Top 10 holders control ${t.toFixed(1)}% of supply${r.holders.count ? ` · ${r.holders.count.toLocaleString()} holders total` : ''}${r.holders.gtScore ? ` · GT score ${r.holders.gtScore}` : ''}.`,
+      note: `Observed top-10 token-account concentration ${t.toFixed(1)}% of supply (accounts include pools/programs, not only wallets)${r.holders.count ? ` · ${r.holders.count.toLocaleString()} holders total` : ''}${r.holders.gtScore ? ` · GT score ${r.holders.gtScore}` : ''}.`,
       source: r.holders.source,
     });
   }
@@ -318,6 +418,25 @@ export function scoreInvestigation(r) {
   const totalWeight = factors.reduce((s, f) => s + f.weight, 0);
   const score = Math.round(factors.reduce((s, f) => s + f.score * f.weight, 0) / totalWeight);
   const verdict = score >= 75 ? 'Strong' : score >= 55 ? 'Watch' : score >= 35 ? 'Caution' : 'Avoid';
+  // Evidence coverage: a high score on thin evidence must never look as
+  // trustworthy as the same score on full evidence.
+  const coverage = {
+    available: factors.length, total: 6, weightCovered: totalWeight,
+    label: factors.length >= 6 ? 'High' : factors.length >= 4 ? 'Medium' : 'Low',
+    missing: ['liquidity', 'market', 'holders', 'authority', 'momentum', 'activity'].filter(id => !factors.some(f => f.id === id)),
+  };
+  // Per-factor provenance (endpoint + fetched-at + link where one exists).
+  const cgLink = r.coinId ? `https://www.coingecko.com/en/coins/${r.coinId}` : '';
+  const solscan = `https://solscan.io/token/${r.mint}`;
+  const cites = {
+    liquidity: { endpoint: r.poolsEndpoint || r.marketEndpoint || '/coins/solana/contract/{mint}', fetchedAt: r.poolsFetchedAt || r.marketFetchedAt, link: r.pools ? `https://www.geckoterminal.com/solana/tokens/${r.mint}` : cgLink },
+    market: { endpoint: r.marketEndpoint || '/coins/solana/contract/{mint}', fetchedAt: r.marketFetchedAt, link: cgLink },
+    holders: { endpoint: r.holdersEndpoint || 'getTokenLargestAccounts', fetchedAt: r.holdersFetchedAt, link: `${solscan}#holders` },
+    authority: { endpoint: 'getAccountInfo', fetchedAt: null, link: solscan },
+    momentum: { endpoint: r.marketEndpoint || '/coins/solana/contract/{mint}', fetchedAt: r.marketFetchedAt, link: cgLink },
+    activity: { endpoint: 'getSignaturesForAddress', fetchedAt: null, link: solscan },
+  };
+  for (const f of factors) f.cite = cites[f.id] || null;
 
   const reasons = [];
   const sorted = [...factors].sort((a, b) => b.score - a.score);
@@ -334,7 +453,23 @@ export function scoreInvestigation(r) {
         ? 'Agent action: no position. Keep on radar only if the weak factors improve.'
         : 'Agent action: avoid. Risk factors dominate; revisit only on material change.';
 
-  return { score, verdict, factors, reasons, action };
+  return { score, verdict, factors, reasons, action, coverage };
+}
+
+// The agent's decision record: why it acted, what evidence it weighed, and
+// where its confidence stops. Derived only from this run's trace + factors.
+export function buildDecisionRecord(r, scored) {
+  const steps = [];
+  steps.push({ title: 'Candidate', text: `${r.name || 'Token'} (${r.symbol || ''}) selected for investigation; market data via ${r.sources.market || 'CoinGecko'}.` });
+  const auth = scored.factors.find(f => f.id === 'authority');
+  steps.push({ title: 'Screening', text: auth ? `Authority check: ${auth.note}` : 'Authority check unavailable this run.' });
+  const weak = scored.factors.filter(f => f.score < 45).map(f => f.label);
+  const strong = scored.factors.filter(f => f.score >= 65).map(f => f.label);
+  steps.push({ title: 'Evidence evaluation', text: `Strongest evidence: ${strong.join(', ') || 'none above threshold'}. Weakest: ${weak.join(', ') || 'none below threshold'}. Evidence coverage ${scored.coverage.available}/6 factors (${scored.coverage.label})${scored.coverage.missing.length ? `; missing: ${scored.coverage.missing.join(', ')} — excluded and re-weighted, never guessed` : ''}.` });
+  if (r.peers) steps.push({ title: 'Benchmark', text: `Ranks #${r.peers.selfRank} of ${r.peers.of} by market cap among ${r.peers.category} peers (CoinGecko category markets). Peer sets are small (≤6) — context, not a statistical benchmark.` });
+  if (r.movement) steps.push({ title: 'Movement context', text: `24h move ${r.movement.change24h >= 0 ? '+' : ''}${r.movement.change24h.toFixed(1)}% explained with ${r.movement.claims.length} cited context point(s); correlation is reported as correlation, not proven cause.` });
+  steps.push({ title: 'Disposition', text: `${scored.verdict} — ${scored.score}/100. ${scored.action}` });
+  return steps;
 }
 
 export function buildBriefMarkdown(r, scored, narrative = '') {
@@ -343,7 +478,7 @@ export function buildBriefMarkdown(r, scored, narrative = '') {
     `# TailScout Brief — ${r.name || 'Token'} (${r.symbol || ''})`,
     ``,
     `**Mint:** \`${r.mint}\`  `,
-    `**Score:** ${scored.score}/100 · **Verdict:** ${scored.verdict}  `,
+    `**Score:** ${scored.score}/100 · **Verdict:** ${scored.verdict} · **Evidence coverage:** ${scored.coverage.available}/6 factors (${scored.coverage.label})  `,
     `**Investigated:** ${new Date(r.investigatedAt).toUTCString()}`,
     ``,
     `## Market snapshot (Data by CoinGecko API)`,
@@ -352,7 +487,16 @@ export function buildBriefMarkdown(r, scored, narrative = '') {
     `- Liquidity: ${fmt$(r.liquidityUsd)}${r.liquidityEstimated ? ' (estimated from DEX volume)' : ' (pool reserves)'}`,
     ``,
     `## Score breakdown`,
-    ...scored.factors.map(f => `- **${f.label}** — ${f.score}/100 (weight ${f.weight}): ${f.note} _[${f.source}]_`),
+    ...scored.factors.map(f => `- **${f.label}** — ${f.score}/100 (weight ${f.weight}): ${f.note} _[${f.source}${f.cite?.endpoint ? ` · ${f.cite.endpoint}` : ''}${f.cite?.fetchedAt ? ` · fetched ${new Date(f.cite.fetchedAt).toUTCString()}` : ''}]_${f.cite?.link ? ` ([source](${f.cite.link}))` : ''}`),
+    ...(scored.coverage.missing.length ? [``, `> Missing factors (excluded + re-weighted, never guessed): ${scored.coverage.missing.join(', ')}.`] : []),
+    ...(r.peers ? [``, `## Same-category peers (${r.peers.category})`, `This token ranks **#${r.peers.selfRank} of ${r.peers.of}** by market cap. Category 24h move: ${r.peers.categoryMove24h != null ? r.peers.categoryMove24h.toFixed(1) + '%' : 'n/a'} (market-cap weighted). Peer sets are small (≤6) — context, not a statistical benchmark.`, ``, `| Peer | Market cap | 24h volume | 24h |`, `|---|---|---|---|`, ...r.peers.rows.map(p => `| ${p.name} (${p.symbol}) | ${fmt$(p.marketCap)} | ${fmt$(p.volume24h)} | ${p.change24h != null ? p.change24h.toFixed(1) + '%' : 'n/a'} |`)] : []),
+    ...(r.movement ? [``, `## Why did it move? (movement context)`, `24h change: ${r.movement.change24h >= 0 ? '+' : ''}${r.movement.change24h.toFixed(1)}%. Context below is correlation with sources attached — not proven cause.`, ...r.movement.claims.map(c => `- ${c.text} _[${c.source} · ${c.endpoint} · fetched ${new Date(c.fetchedAt).toUTCString()}]_`)] : []),
+    ``,
+    `## Agent decision record`,
+    ...buildDecisionRecord(r, scored).map((s, i) => `${i + 1}. **${s.title}:** ${s.text}`),
+    ``,
+    `## Sources (every figure traceable)`,
+    ...(r.citations || []).map(c => `- **${c.label}:** ${c.value} — ${c.source} · \`${c.endpoint}\` · fetched ${new Date(c.fetchedAt).toUTCString()}${c.link ? ` · [verify](${c.link})` : ''}`),
     ``,
     `## Reasons`,
     ...scored.reasons.map(x => `- ${x}`),
