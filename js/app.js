@@ -443,7 +443,7 @@ async function runWalletAnalysis(address) {
         <div><span class="pr-label">Priced by CoinGecko</span><span class="pr-val">${pf.holdings.filter(h => h.priced).length}/${pf.holdings.length}</span></div>
       </div>
       <div class="verdict-box" style="margin-bottom:12px"><strong>Agent flags:</strong><ul>${pf.flags.map(f => `<li>${escapeHtml(f.text)}</li>`).join('')}</ul></div>
-      ${pf.holdings.length ? `<div style="overflow-x:auto"><table class="pf-table"><thead><tr><th>Token</th><th class="num">Amount</th><th class="num">Price</th><th class="num">Value</th><th class="num">24h</th><th class="num">Share</th><th>Flag</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>` : '<p class="muted">This wallet holds no SPL tokens.</p>'}`;
+      ${pf.holdings.length ? `<div style="overflow-x:auto"><table class="pf-table"><thead><tr><th>Token</th><th class="num">Amount</th><th class="num">Price</th><th class="num">Value</th><th class="num">24h</th><th class="num">Share</th><th>Flag</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>` : pf.partial ? '<p class="muted">Token holdings could not be read this run (RPC throttled) — this is missing data, not proof the wallet is empty. Retry for the full analysis.</p>' : '<p class="muted">This wallet holds no SPL tokens.</p>'}`;
     body.querySelectorAll('[data-investigate]').forEach(btn => {
       btn.addEventListener('click', () => { investigateToken({ mint: btn.dataset.investigate }); window.scrollTo({ top: 0, behavior: 'smooth' }); });
     });
