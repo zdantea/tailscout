@@ -1,17 +1,17 @@
 // TailScout app bootstrap: scout scan, investigation flow, watchlist,
 // wallet analysis, settings, and the guided tour.
 
-import { cg, solana } from './api.js';
-import { config, EXCLUDE_SYMBOLS } from './config.js';
-import { investigate, scoreInvestigation, buildBriefMarkdown, buildDecisionRecord, BASE58_RE } from './agent.js';
+import { cg, solana } from './api.js?v=20261210c';
+import { config, EXCLUDE_SYMBOLS } from './config.js?v=20261210c';
+import { investigate, scoreInvestigation, buildBriefMarkdown, buildDecisionRecord, BASE58_RE } from './agent.js?v=20261210c';
 import {
   bus, getWatchlist, addToWatch, removeFromWatch, updateWatchScore, getAlerts, getLog, log,
   getStats, bumpStat, patrolOnce, startPatrol, stopPatrol,
-} from './monitor.js';
-import { analyzeWallet, connectWallet } from './wallet.js';
-import { templateNarrative, geminiNarrative } from './narrative.js';
-import { $, fmtUsd, fmtPrice, fmtPct, pctClass, shortAddr, timeAgo, verdictClass, toast, tokenRow, renderTrace, renderFactors, renderPeers, renderMovement, renderDecision, renderCitations, drawChart, escapeHtml } from './ui.js';
-import { SNAPSHOT } from './snapshot.js';
+} from './monitor.js?v=20261210c';
+import { analyzeWallet, connectWallet } from './wallet.js?v=20261210c';
+import { templateNarrative, geminiNarrative } from './narrative.js?v=20261210c';
+import { $, fmtUsd, fmtPrice, fmtPct, pctClass, shortAddr, timeAgo, verdictClass, toast, tokenRow, renderTrace, renderFactors, renderPeers, renderMovement, renderDecision, renderCitations, drawChart, escapeHtml } from './ui.js?v=20261210c';
+import { SNAPSHOT } from './snapshot.js?v=20261210c';
 
 const state = {
   scoutMode: 'scout',
@@ -187,13 +187,14 @@ async function runScout() {
       } catch { /* fall through to markets */ }
     }
     if (!tokens.length) {
-      const { data, stale } = await cg.solanaMarkets(50);
+      const { data, stale } = await cg.solanaMarkets(100);
       let coins = data.filter(c => !EXCLUDE_SYMBOLS.has((c.symbol || '').toLowerCase()));
       if (state.scoutMode === 'scout') {
-        // Agent picks = the long tail: cap market cap so majors don't crowd
-        // out the tokens this agent exists to research.
+        // Agent picks = the long tail: hard market-cap cap so majors never
+        // crowd out the tokens this agent exists to research. Top volume
+        // mode remains the place for majors.
         const tail = coins.filter(c => !c.market_cap || c.market_cap <= 500_000_000);
-        coins = [...(tail.length >= 6 ? tail : coins)].sort((a, b) => scoutScore(b) - scoutScore(a));
+        coins = [...(tail.length >= 4 ? tail : coins)].sort((a, b) => scoutScore(b) - scoutScore(a));
       }
       if (state.scoutMode === 'trending') {
         try {
@@ -270,6 +271,8 @@ async function investigateToken(token) {
     const scored = scoreInvestigation(result);
     state.current = { result, scored };
     bumpStat('investigated');
+    // Keep any watchlist card for this mint in sync (identity + score).
+    updateWatchScore(result.mint, scored.score, scored.verdict, { name: result.name, symbol: result.symbol, image: result.image });
     renderInvestigation();
     log('decide', `Investigation complete: ${result.name || 'Unknown token'} (${result.symbol || '—'}) scored ${scored.score}/100 — ${scored.verdict} (evidence ${scored.coverage.available}/6). ${scored.action}`);
     $('#investigationSub').textContent = `completed ${new Date().toLocaleTimeString()} · ${result.sources.market || 'CoinGecko'}`;
@@ -603,7 +606,7 @@ function wire() {
     runScout();
   });
   $('#clearCacheBtn').addEventListener('click', () => {
-    import('./config.js').then(m => m.store.clearCache());
+    import('./config.js?v=20261210c').then(m => m.store.clearCache());
     toast('Cached data cleared.');
   });
 
