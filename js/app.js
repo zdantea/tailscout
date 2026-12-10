@@ -1,16 +1,16 @@
 // TailScout app bootstrap: scout scan, investigation flow, watchlist,
 // wallet analysis, settings, and the guided tour.
 
-import { cg } from './api.js';
+import { cg, solana } from './api.js';
 import { config, EXCLUDE_SYMBOLS } from './config.js';
-import { investigate, scoreInvestigation, buildBriefMarkdown, BASE58_RE } from './agent.js';
+import { investigate, scoreInvestigation, buildBriefMarkdown, buildDecisionRecord, BASE58_RE } from './agent.js';
 import {
-  bus, getWatchlist, addToWatch, removeFromWatch, getAlerts, getLog, log,
+  bus, getWatchlist, addToWatch, removeFromWatch, updateWatchScore, getAlerts, getLog, log,
   getStats, bumpStat, patrolOnce, startPatrol, stopPatrol,
 } from './monitor.js';
 import { analyzeWallet, connectWallet } from './wallet.js';
 import { templateNarrative, geminiNarrative } from './narrative.js';
-import { $, fmtUsd, fmtPrice, fmtPct, pctClass, shortAddr, timeAgo, verdictClass, toast, tokenRow, renderTrace, renderFactors, drawChart, escapeHtml } from './ui.js';
+import { $, fmtUsd, fmtPrice, fmtPct, pctClass, shortAddr, timeAgo, verdictClass, toast, tokenRow, renderTrace, renderFactors, renderPeers, renderMovement, renderDecision, renderCitations, drawChart, escapeHtml } from './ui.js';
 import { SNAPSHOT } from './snapshot.js';
 
 const state = {
@@ -45,6 +45,11 @@ function renderStats() {
   $('#statPatrols').textContent = s.patrols || 0;
 }
 
+function watchingStatus() {
+  const n = getWatchlist().length;
+  setAgentStatus(n ? `Agent active · monitoring ${n} token${n === 1 ? '' : 's'}` : 'Agent watching', 'live');
+}
+
 // ---------- Scout scan ----------
 function scoutScore(c) {
   // Rank long-tail candidates: real volume, healthy turnover, non-vertical momentum.
@@ -60,7 +65,88 @@ function scoutScore(c) {
   return s;
 }
 
+async function runNewPoolScout() {
+  const brief = $('#newPoolBrief');
+  setAgentStatus('Agent screening new pools…', 'busy');
+  $('#scoutUpdated').textContent = 'screening new pools (megafilter)…';
+  $('#scoutList').innerHTML = '<li class="skeleton"><span class="spinner"></span>Agent is screening new Solana pools…</li>';
+  if (!config.isPro) {
+    brief.hidden = false;
+    brief.innerHTML = `<strong>New-pool scout needs a CoinGecko Analyst key.</strong> This mode screens brand-new Solana pools through CoinGecko's Analyst-exclusive megafilter endpoint, then the agent applies its own rules (liquidity floor, mint/freeze authority, activity) and investigates survivors. Add your Analyst key in Settings to unlock it — hackathon builders claim a free key via the Long Tail access form (deadline 12 Dec 23:59 UTC). No placeholder data is shown without a key. <span class="muted">Data by CoinGecko API</span>`;
+    $('#scoutList').innerHTML = '<li class="skeleton">Analyst mode only — the public scout modes above work without a key.</li>';
+    $('#scoutSource').textContent = 'Megafilter (Analyst) — key required';
+    log('sys', 'New-pool scout requested without an Analyst key — explained the gate, showed no placeholder data.');
+    watchingStatus();
+    return;
+  }
+  try {
+    const { data, fetchedAt } = await cg.megafilterPools();
+    const included = Object.fromEntries((data.included || []).map(i => [i.id, i]));
+    const pools = (data.data || []).map(p => {
+      const baseId = p.relationships?.base_token?.data?.id || '';
+      const base = included[baseId];
+      const mint = baseId.replace('solana_', '');
+      const a = p.attributes || {};
+      return {
+        mint, name: base?.attributes?.name || a.name, symbol: (base?.attributes?.symbol || '').toUpperCase(),
+        image: base?.attributes?.image_url || '', price: Number(a.base_token_price_usd || 0),
+        change24h: Number(a.price_change_percentage?.h24 || 0),
+        reserve: Number(a.reserve_in_usd || 0), volume24h: Number(a.volume_usd?.h24 || 0),
+        txns24h: (a.transactions?.h24?.buys || 0) + (a.transactions?.h24?.sells || 0),
+        dex: p.relationships?.dex?.data?.id || 'DEX', createdAt: a.pool_created_at,
+      };
+    }).filter(t => BASE58_RE.test(t.mint)).sort((a, b) => b.reserve - a.reserve).slice(0, 12);
+    // Agent screening: tiered, with explicit reasons. A live mint authority
+    // alone is a risk flag, not an automatic fraud verdict.
+    const screened = [];
+    for (const t of pools) {
+      let mintAuth = undefined, freezeAuth = undefined;
+      try {
+        const info = await solana.mintInfo(t.mint);
+        const parsed = info?.value?.data?.parsed?.info;
+        if (parsed) { mintAuth = parsed.mintAuthority ?? null; freezeAuth = parsed.freezeAuthority ?? null; }
+      } catch { /* authority unverified */ }
+      let tier, reason;
+      if (mintAuth && freezeAuth && t.txns24h < 10) { tier = 'REJECT'; reason = 'mint + freeze authority both live and near-zero trading activity'; }
+      else if (t.reserve < 1000) { tier = 'REJECT'; reason = `reserve ${fmtUsd(t.reserve)} below the $1,000 floor`; }
+      else if (mintAuth) { tier = 'FLAG'; reason = 'mint authority live — supply-control risk; investigated with elevated caution'; }
+      else if (mintAuth === undefined) { tier = 'FLAG'; reason = 'authority state could not be verified on-chain'; }
+      else { tier = 'PASS'; reason = `mint authority revoked · reserve ${fmtUsd(t.reserve)} · ${t.txns24h} trades/24h`; }
+      screened.push({ ...t, tier, reason });
+    }
+    const survivors = screened.filter(t => t.tier !== 'REJECT');
+    const rejected = screened.filter(t => t.tier === 'REJECT');
+    brief.hidden = false;
+    brief.innerHTML = `<strong>New-pool brief</strong> <span class="muted">· megafilter fetched ${new Date(fetchedAt).toLocaleTimeString()} · Data by CoinGecko API</span><br>
+      Agent screened <strong>${screened.length}</strong> new Solana pools (48h, reserve ≥ $1,000): <strong>${survivors.filter(t => t.tier === 'PASS').length} passed</strong>, <strong>${survivors.filter(t => t.tier === 'FLAG').length} flagged</strong>, <strong>${rejected.length} rejected</strong>.
+      ${rejected.length ? `<br><span class="muted">Rejected:</span> ${rejected.slice(0, 4).map(t => `${escapeHtml(t.symbol || t.name)} (${escapeHtml(t.reason)})`).join(' · ')}` : ''}
+      ${survivors.length ? `<br>Top survivor <strong>${escapeHtml(survivors[0].symbol || survivors[0].name)}</strong> is being investigated automatically below.` : '<br>No pool survived screening this cycle — the agent will keep watching.'}`;
+    state.scoutTokens = survivors.map(t => ({
+      mint: t.mint, name: t.name, symbol: t.symbol, image: t.image, price: t.price, change24h: t.change24h,
+      sub: `${t.tier} · ${t.dex} · reserve ${fmtUsd(t.reserve)} · ${t.reason}`,
+    }));
+    bumpStat('scanned', screened.length);
+    renderScoutList();
+    $('#scoutUpdated').textContent = 'updated ' + new Date().toLocaleTimeString();
+    $('#scoutSource').textContent = 'CoinGecko megafilter (Analyst) + Solana RPC authority checks';
+    log('scan', `New-pool scout: screened ${screened.length} pools via megafilter — ${survivors.length} survivor(s), ${rejected.length} rejected with reasons.`);
+    watchingStatus();
+    if (survivors.length && !state.investigating) {
+      log('decide', `Agent selected top new-pool survivor ${survivors[0].symbol} (${survivors[0].tier}: ${survivors[0].reason}) for automatic investigation.`);
+      investigateToken(state.scoutTokens[0]);
+    }
+  } catch (err) {
+    brief.hidden = false;
+    brief.innerHTML = `<strong>New-pool scout failed:</strong> ${escapeHtml(err.message)}. The agent keeps the other scout modes available; no data was fabricated.`;
+    $('#scoutList').innerHTML = '<li class="skeleton">Megafilter unavailable right now — try Agent picks.</li>';
+    log('sys', `New-pool scout failed: ${err.message}`);
+    watchingStatus();
+  }
+}
+
 async function runScout() {
+  if (state.scoutMode === 'newpools') { await runNewPoolScout(); return; }
+  $('#newPoolBrief').hidden = true;
   setAgentStatus('Agent scanning…', 'busy');
   $('#scoutUpdated').textContent = 'scanning live markets…';
   $('#scoutList').innerHTML = '<li class="skeleton"><span class="spinner"></span>Agent is scanning Solana markets…</li>';
@@ -108,7 +194,7 @@ async function runScout() {
     $('#scoutUpdated').textContent = 'updated ' + new Date().toLocaleTimeString();
     $('#scoutSource').textContent = sourceNote;
     log('scan', `Scout scan complete: ${tokens.length} long-tail candidates ranked (${sourceNote}).`);
-    setAgentStatus('Agent watching', 'live');
+    watchingStatus();
   } catch (err) {
     // Offline fallback: recorded snapshot, clearly labeled.
     const coins = SNAPSHOT.markets.filter(c => !EXCLUDE_SYMBOLS.has((c.symbol || '').toLowerCase()));
@@ -165,13 +251,13 @@ async function investigateToken(token) {
     renderInvestigation();
     log('decide', `Investigation complete: ${result.name} (${result.symbol}) scored ${scored.score}/100 — ${scored.verdict}. ${scored.action}`);
     $('#investigationSub').textContent = `completed ${new Date().toLocaleTimeString()} · ${result.sources.market || 'CoinGecko'}`;
-    setAgentStatus('Agent watching', 'live');
+    watchingStatus();
     renderScoutList();
   } catch (err) {
     toast('Investigation failed: ' + err.message, 'bad');
     log('sys', 'Investigation failed: ' + err.message);
     $('#investigationSub').textContent = 'investigation failed';
-    setAgentStatus('Agent watching', 'live');
+    watchingStatus();
   } finally {
     state.investigating = false;
   }
@@ -193,8 +279,14 @@ function renderInvestigation() {
   $('#tokMcap').textContent = fmtUsd(r.marketCap);
   $('#tokVol').textContent = fmtUsd(r.volume24h);
   $('#tokLiq').textContent = fmtUsd(r.liquidityUsd) + (r.liquidityEstimated ? ' (est.)' : '');
+  $('#scoreCoverage').textContent = `evidence ${scored.coverage.available}/6 · ${scored.coverage.label}`;
+  $('#priceSource').innerHTML = `Figures above: <span class="muted">[${escapeHtml(r.sources.market || 'CoinGecko')} · ${escapeHtml(r.marketEndpoint || '/coins/solana/contract/{mint}')}${r.marketFetchedAt ? ' · fetched ' + new Date(r.marketFetchedAt).toLocaleTimeString() : ''}]</span>${r.coinId ? ` <a class="cite-link" href="https://www.coingecko.com/en/coins/${escapeHtml(r.coinId)}" target="_blank" rel="noopener">CoinGecko ↗</a>` : ''} <a class="cite-link" href="https://solscan.io/token/${escapeHtml(r.mint)}" target="_blank" rel="noopener">Solscan ↗</a> · <span class="attrib">Data by CoinGecko API</span>`;
+  renderMovement(r.movement);
+  renderPeers(r.peers, r);
   renderTrace(r.trace);
   renderFactors(scored.factors);
+  renderDecision(buildDecisionRecord(r, scored));
+  renderCitations(r.citations);
   const box = $('#verdictBox');
   box.className = 'verdict-box' + (scored.verdict === 'Caution' ? ' caution' : scored.verdict === 'Avoid' ? ' avoid' : '');
   box.innerHTML = `<strong>${scored.verdict} — ${scored.score}/100.</strong> ${escapeHtml(scored.action)}<ul>${scored.reasons.map(x => `<li>${escapeHtml(x)}</li>`).join('')}</ul>`;
@@ -254,6 +346,21 @@ function renderWatchlist() {
   }
 }
 function renderInvestigationSafe() { if (state.current) renderInvestigation(); }
+
+function showAlertBanner(alert) {
+  const banner = $('#alertBanner');
+  if (!banner) return;
+  banner.hidden = false;
+  banner.className = 'alert-banner ' + (alert.kind || '');
+  banner.innerHTML = `<strong>🚨 Patrol alert</strong> — ${escapeHtml(alert.text)} <button class="btn btn-ghost btn-sm" id="bannerInvestigate" type="button">View investigation</button> <button class="btn btn-ghost btn-sm" id="bannerDismiss" type="button">Dismiss</button>`;
+  banner.querySelector('#bannerDismiss')?.addEventListener('click', () => { banner.hidden = true; });
+  banner.querySelector('#bannerInvestigate')?.addEventListener('click', () => {
+    document.querySelector('#investigationPanel')?.scrollIntoView({ behavior: 'smooth' });
+  });
+  if ('Notification' in window && Notification.permission === 'granted') {
+    try { new Notification('TailScout patrol alert', { body: alert.text }); } catch { /* notifications are best-effort */ }
+  }
+}
 
 function renderAlerts() {
   const el = $('#alertList');
@@ -316,11 +423,11 @@ async function runWalletAnalysis(address) {
       btn.addEventListener('click', () => { investigateToken({ mint: btn.dataset.investigate }); window.scrollTo({ top: 0, behavior: 'smooth' }); });
     });
     log('act', `Wallet analysis complete for ${shortAddr(address)}: ${pf.tokenCount} token(s), priced value ${fmtUsd(pf.totalValueUsd)}, ${pf.flags.length} flag(s).`);
-    setAgentStatus('Agent watching', 'live');
+    watchingStatus();
   } catch (err) {
     body.innerHTML = `<p class="muted">Analysis failed: ${escapeHtml(err.message)}</p><button class="btn btn-ghost btn-sm" id="pfRetry" type="button">Retry analysis</button>`;
     body.querySelector('#pfRetry')?.addEventListener('click', () => runWalletAnalysis(address));
-    setAgentStatus('Agent watching', 'live');
+    watchingStatus();
   }
 }
 
@@ -414,7 +521,12 @@ function wire() {
     log('act', `Exported research brief for ${state.current.result.symbol}.`);
   });
 
-  $('#patrolNowBtn').addEventListener('click', async () => { await patrolOnce(); toast('Patrol cycle done.'); });
+  $('#patrolNowBtn').addEventListener('click', async () => {
+    if ('Notification' in window && Notification.permission === 'default') {
+      try { await Notification.requestPermission(); } catch { /* banner still shows */ }
+    }
+    await patrolOnce(); toast('Patrol cycle done.');
+  });
   $('#patrolToggle').addEventListener('change', e => {
     if (e.target.checked) { startPatrol(); $('#patrolSub').textContent = `auto-patrol every ${config.patrolSec}s`; }
     else { stopPatrol(); $('#patrolSub').textContent = 'patrol paused'; }
@@ -472,7 +584,32 @@ function wire() {
   });
 
   bus.addEventListener('watchlist', renderWatchlist);
-  bus.addEventListener('alerts', renderAlerts);
+  bus.addEventListener('alerts', e => {
+    renderAlerts();
+    const latest = e.detail?.[0];
+    if (latest) showAlertBanner(latest);
+  });
+  // Autonomous loop: a patrol alert triggers a full re-investigation with
+  // no click. The watchlist score updates and the alert gains a verdict.
+  const autoQueue = [];
+  bus.addEventListener('alert-investigate', async e => {
+    const { mint, name, symbol, reason } = e.detail || {};
+    if (!mint) return;
+    autoQueue.push({ mint, name, symbol, reason });
+    log('decide', `Patrol detected ${reason} on ${symbol || name} — agent queued an automatic re-investigation.`);
+    while (autoQueue.length) {
+      if (state.investigating) { await sleep(1500); continue; }
+      const job = autoQueue.shift();
+      const before = getWatchlist().find(w => w.mint === job.mint)?.score ?? null;
+      await investigateToken({ mint: job.mint, name: job.name, symbol: job.symbol });
+      if (state.current?.result?.mint === job.mint) {
+        const { scored } = state.current;
+        updateWatchScore(job.mint, scored.score, scored.verdict);
+        log('decide', `Auto re-investigation complete: ${job.symbol || job.name} now scores ${scored.score}/100 (${scored.verdict})${before != null ? `, was ${before}/100` : ''}. ${scored.action}`);
+        toast(`Agent re-investigated ${job.symbol || job.name}: ${scored.score}/100 — ${scored.verdict}`, scored.verdict === 'Avoid' ? 'bad' : 'good');
+      }
+    }
+  });
   bus.addEventListener('log', renderLog);
   bus.addEventListener('stats', renderStats);
   bus.addEventListener('patrol', e => {
