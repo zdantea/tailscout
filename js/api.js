@@ -17,7 +17,7 @@ function cacheGet(key) {
 }
 
 function cacheSet(key, data, ttlMs) {
-  const entry = { data, exp: Date.now() + ttlMs };
+  const entry = { data, exp: Date.now() + ttlMs, at: Date.now() };
   memCache.set(key, entry);
   const persisted = store.get('cache', {});
   persisted[key] = entry;
@@ -55,7 +55,10 @@ async function fetchWithTimeout(url, opts = {}, ms = 12000) {
 async function cgFetch(path, { ttl = 60_000, retries = 2 } = {}) {
   const cacheKey = `cg:${path}:${config.hasKey ? config.keyType : 'public'}`;
   const cached = cacheGet(cacheKey);
-  if (cached) return { data: cached, stale: false, fromCache: true };
+  if (cached) {
+    const at = store.get('cache', {})[cacheKey]?.at || Date.now();
+    return { data: cached, stale: false, fromCache: true, fetchedAt: at, endpoint: path };
+  }
 
   const base = config.isPro ? 'https://pro-api.coingecko.com/api/v3' : 'https://api.coingecko.com/api/v3';
   const headers = { accept: 'application/json' };
@@ -76,7 +79,7 @@ async function cgFetch(path, { ttl = 60_000, retries = 2 } = {}) {
       if (!res.ok) throw new Error(`CoinGecko HTTP ${res.status}`);
       const data = await res.json();
       cacheSet(cacheKey, data, ttl);
-      return { data, stale: false, fromCache: false };
+      return { data, stale: false, fromCache: false, fetchedAt: Date.now(), endpoint: path };
     } catch (err) {
       lastErr = err;
       await new Promise(r => setTimeout(r, 1500 * (attempt + 1)));
@@ -84,7 +87,7 @@ async function cgFetch(path, { ttl = 60_000, retries = 2 } = {}) {
   }
   // Serve stale cache if we have any, else rethrow.
   const persisted = store.get('cache', {})[cacheKey];
-  if (persisted) return { data: persisted.data, stale: true, fromCache: true };
+  if (persisted) return { data: persisted.data, stale: true, fromCache: true, fetchedAt: persisted.at || Date.now(), endpoint: path };
   throw lastErr || new Error('CoinGecko request failed');
 }
 
@@ -122,6 +125,15 @@ export const cg = {
   newPools: () => cgFetch('/onchain/networks/solana/new_pools?include=base_token,quote_token&page=1', { ttl: 120_000 }),
   tokenInfo: (mint) => cgFetch(`/onchain/networks/solana/tokens/${mint}/info`, { ttl: 300_000 }),
   tokenPools: (mint) => cgFetch(`/onchain/networks/solana/tokens/${mint}/pools?page=1`, { ttl: 180_000 }),
+  // Analyst-exclusive: megafilter screens new Solana pools server-side
+  // (reserve floor + 48h age window); the agent then applies its own rules.
+  megafilterPools: () => cgFetch('/onchain/pools/megafilter?page=1&networks=solana&include=base_token,quote_token,dex&sort=pool_created_at_desc&pool_created_hour_max=48&reserve_in_usd_min=1000', { ttl: 120_000 }),
+  // Analyst+: AI Coin Insights for the "why did it move" panel.
+  insights: (coinId) => cgFetch(`/insights?coin_id=${encodeURIComponent(coinId)}&per_page=5`, { ttl: 600_000 }),
+  // Same-category peers for benchmarking (category id from /coins/categories/list).
+  categoryMarkets: (categoryId, perPage = 12) =>
+    cgFetch(`/coins/markets?vs_currency=usd&category=${encodeURIComponent(categoryId)}&order=market_cap_desc&per_page=${perPage}&page=1&price_change_percentage=24h`, { ttl: 180_000 }),
+  categoriesList: () => cgFetch('/coins/categories/list', { ttl: 3_600_000 }),
 };
 
 // ---- Solana JSON-RPC ----
