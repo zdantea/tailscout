@@ -2,7 +2,7 @@
 // Includes a serial request queue, TTL cache (memory + localStorage),
 // and exponential backoff on HTTP 429 so the public tier stays usable.
 
-import { config, store, SOLANA_RPC_ENDPOINTS } from './config.js';
+import { config, store, SOLANA_RPC_ENDPOINTS } from './config.js?v=20261210c';
 
 const memCache = new Map();
 
@@ -139,16 +139,17 @@ export const cg = {
 
 // ---- Solana JSON-RPC ----
 let rpcId = 0;
-export async function rpc(method, params = [], { retries = 2 } = {}) {
+export async function rpc(method, params = [], { retries = 2, timeoutMs = 7000, rotate = 0 } = {}) {
   let lastErr = null;
+  const endpoints = rotate ? [...SOLANA_RPC_ENDPOINTS.slice(rotate), ...SOLANA_RPC_ENDPOINTS.slice(0, rotate)] : SOLANA_RPC_ENDPOINTS;
   for (let attempt = 0; attempt <= retries; attempt++) {
-    for (const endpoint of SOLANA_RPC_ENDPOINTS) {
+    for (const endpoint of endpoints) {
       try {
         const res = await fetchWithTimeout(endpoint, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ jsonrpc: '2.0', id: ++rpcId, method, params }),
-        }, 7000);
+        }, timeoutMs);
         if (!res.ok) throw new Error(`RPC HTTP ${res.status}`);
         const json = await res.json();
         if (json.error) {
@@ -171,6 +172,7 @@ export const solana = {
   largestAccounts: (mint) => rpc('getTokenLargestAccounts', [mint], { retries: 1 }),
   signatures: (address, limit = 20) => rpc('getSignaturesForAddress', [address, { limit }]),
   balance: (owner) => rpc('getBalance', [owner]),
-  tokenAccounts: (owner) => rpc('getTokenAccountsByOwner', [owner, { programId: 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA' }, { encoding: 'jsonParsed' }], { retries: 2 }),
-  tokenAccounts2022: (owner) => rpc('getTokenAccountsByOwner', [owner, { programId: 'TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb' }, { encoding: 'jsonParsed' }], { retries: 2 }),
+  // Heavy call: longer timeout, start from the less-throttled endpoints.
+  tokenAccounts: (owner) => rpc('getTokenAccountsByOwner', [owner, { programId: 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA' }, { encoding: 'jsonParsed' }], { retries: 2, timeoutMs: 20000, rotate: 1 }),
+  tokenAccounts2022: (owner) => rpc('getTokenAccountsByOwner', [owner, { programId: 'TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb' }, { encoding: 'jsonParsed' }], { retries: 2, timeoutMs: 20000, rotate: 2 }),
 };
