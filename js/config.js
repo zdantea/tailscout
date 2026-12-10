@@ -50,6 +50,8 @@ export const SOLANA_RPC_ENDPOINTS = [
   'https://solana-rpc.publicnode.com',
   'https://solana.drpc.org',
   'https://solana.api.onfinality.io/public',
+  'https://rpc.ankr.com/solana',
+  'https://solana.public-rpc.com',
 ];
 
 export const WSOL = 'So11111111111111111111111111111111111111112';
