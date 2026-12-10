@@ -48,6 +48,8 @@ export const store = {
 export const SOLANA_RPC_ENDPOINTS = [
   'https://api.mainnet-beta.solana.com',
   'https://solana-rpc.publicnode.com',
+  'https://solana.drpc.org',
+  'https://solana.api.onfinality.io/public',
 ];
 
 export const WSOL = 'So11111111111111111111111111111111111111112';
