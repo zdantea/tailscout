@@ -28,6 +28,17 @@ export function removeFromWatch(mint) {
   setWatchlist(getWatchlist().filter(w => w.mint !== mint));
 }
 
+export function updateWatchScore(mint, score, verdict) {
+  const list = getWatchlist();
+  const w = list.find(x => x.mint === mint);
+  if (!w) return null;
+  const old = w.score;
+  w.score = score; w.verdict = verdict;
+  if (w.snapshot) w.snapshot.score = score;
+  setWatchlist(list);
+  return old;
+}
+
 export function getAlerts() { return store.get('alerts', []); }
 function pushAlert(alert) {
   const alerts = [alert, ...getAlerts()].slice(0, 30);
@@ -72,13 +83,17 @@ export async function patrolOnce() {
         const move = ((price - prev.price) / prev.price) * 100;
         if (Math.abs(move) >= 15) {
           pushAlert({ mint: w.mint, kind: move > 0 ? 'good' : 'bad', at: Date.now(),
-            text: `${w.symbol || w.name} moved ${move > 0 ? '+' : ''}${move.toFixed(1)}% since last patrol (now $${price}).` });
+            prevPrice: prev.price, price, prevAt: prev.at || null,
+            text: `${w.symbol || w.name} moved ${move > 0 ? '+' : ''}${move.toFixed(1)}% since last patrol ($${prev.price} → $${price}, patrol-to-patrol; source: CoinGecko token_price). Agent is re-investigating automatically.` });
+          emit('alert-investigate', { mint: w.mint, name: w.name, symbol: w.symbol, reason: `patrol move ${move.toFixed(1)}%` });
           fired++;
         }
       }
       if (chg24 != null && chg24 <= -40) {
         pushAlert({ mint: w.mint, kind: 'bad', at: Date.now(),
-          text: `${w.symbol || w.name} is down ${chg24.toFixed(1)}% in 24h — agent recommends re-investigation.` });
+          prevPrice: prev.price ?? null, price, prevAt: prev.at || null,
+          text: `${w.symbol || w.name} is down ${chg24.toFixed(1)}% in 24h (24h change, source: CoinGecko token_price) — agent is re-investigating automatically.` });
+        emit('alert-investigate', { mint: w.mint, name: w.name, symbol: w.symbol, reason: `24h drop ${chg24.toFixed(1)}%` });
         fired++;
       }
       w.snapshot = { ...prev, price, change24h: chg24, at: Date.now() };
