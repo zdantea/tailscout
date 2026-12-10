@@ -2,8 +2,8 @@
 // Every cycle it re-reads prices for watched tokens, compares against the
 // previous snapshot, and fires alerts on material changes.
 
-import { cg } from './api.js';
-import { store, config } from './config.js';
+import { cg } from './api.js?v=20261210c';
+import { store, config } from './config.js?v=20261210c';
 
 export const bus = new EventTarget();
 export function emit(type, detail) { bus.dispatchEvent(new CustomEvent(type, { detail })); }
@@ -28,12 +28,15 @@ export function removeFromWatch(mint) {
   setWatchlist(getWatchlist().filter(w => w.mint !== mint));
 }
 
-export function updateWatchScore(mint, score, verdict) {
+export function updateWatchScore(mint, score, verdict, identity = {}) {
   const list = getWatchlist();
   const w = list.find(x => x.mint === mint);
   if (!w) return null;
   const old = w.score;
   w.score = score; w.verdict = verdict;
+  if (identity.name) w.name = identity.name;
+  if (identity.symbol) w.symbol = identity.symbol;
+  if (identity.image) w.image = identity.image;
   if (w.snapshot) w.snapshot.score = score;
   setWatchlist(list);
   return old;
