@@ -30,11 +30,27 @@ function setAgentStatus(text, mode = 'live') {
   pulse.className = 'pulse ' + (mode === 'busy' ? 'busy' : mode === 'live' ? 'live' : '');
 }
 
+let keyValid = null; // null = unchecked, true/false after /ping validation
 function renderApiBadge() {
   const badge = $('#apiModeBadge');
-  if (config.isPro) { badge.textContent = 'Analyst API · on-chain unlocked'; badge.classList.add('pro'); }
+  if (config.isPro && keyValid === false) { badge.textContent = 'Analyst key rejected — check Settings'; badge.classList.remove('pro'); }
+  else if (config.isPro) { badge.textContent = 'Analyst API · on-chain unlocked'; badge.classList.add('pro'); }
   else if (config.hasKey) { badge.textContent = 'Demo API key'; badge.classList.remove('pro'); }
   else { badge.textContent = 'Public API'; badge.classList.remove('pro'); }
+}
+
+async function validateKey() {
+  if (!config.hasKey) { keyValid = null; renderApiBadge(); return; }
+  try {
+    await cg.ping();
+    keyValid = true;
+    log('sys', 'CoinGecko key validated against /ping — key accepted.');
+  } catch (err) {
+    keyValid = false;
+    log('sys', `CoinGecko key validation failed: ${err.message}. The key may be invalid or the key type (Analyst vs Demo) may not match. Analyst features will degrade gracefully until fixed.`);
+    toast('CoinGecko rejected that key — check the key and key type in Settings.', 'bad');
+  }
+  renderApiBadge();
 }
 
 function renderStats() {
@@ -173,7 +189,12 @@ async function runScout() {
     if (!tokens.length) {
       const { data, stale } = await cg.solanaMarkets(50);
       let coins = data.filter(c => !EXCLUDE_SYMBOLS.has((c.symbol || '').toLowerCase()));
-      if (state.scoutMode === 'scout') coins = [...coins].sort((a, b) => scoutScore(b) - scoutScore(a));
+      if (state.scoutMode === 'scout') {
+        // Agent picks = the long tail: cap market cap so majors don't crowd
+        // out the tokens this agent exists to research.
+        const tail = coins.filter(c => !c.market_cap || c.market_cap <= 500_000_000);
+        coins = [...(tail.length >= 6 ? tail : coins)].sort((a, b) => scoutScore(b) - scoutScore(a));
+      }
       if (state.scoutMode === 'trending') {
         try {
           const { data: tr } = await cg.trending();
@@ -191,6 +212,7 @@ async function runScout() {
     state.scoutTokens = tokens;
     bumpStat('scanned', tokens.length);
     renderScoutList();
+    renderStats();
     $('#scoutUpdated').textContent = 'updated ' + new Date().toLocaleTimeString();
     $('#scoutSource').textContent = sourceNote;
     log('scan', `Scout scan complete: ${tokens.length} long-tail candidates ranked (${sourceNote}).`);
@@ -249,7 +271,7 @@ async function investigateToken(token) {
     state.current = { result, scored };
     bumpStat('investigated');
     renderInvestigation();
-    log('decide', `Investigation complete: ${result.name} (${result.symbol}) scored ${scored.score}/100 — ${scored.verdict}. ${scored.action}`);
+    log('decide', `Investigation complete: ${result.name || 'Unknown token'} (${result.symbol || '—'}) scored ${scored.score}/100 — ${scored.verdict} (evidence ${scored.coverage.available}/6). ${scored.action}`);
     $('#investigationSub').textContent = `completed ${new Date().toLocaleTimeString()} · ${result.sources.market || 'CoinGecko'}`;
     watchingStatus();
     renderScoutList();
@@ -518,7 +540,7 @@ function wire() {
     a.download = `tailscout-brief-${(state.current.result.symbol || 'token').toLowerCase()}.md`;
     a.click();
     URL.revokeObjectURL(a.href);
-    log('act', `Exported research brief for ${state.current.result.symbol}.`);
+    log('act', `Exported research brief for ${state.current.result.symbol || state.current.result.name || 'token'}.`);
   });
 
   $('#patrolNowBtn').addEventListener('click', async () => {
@@ -570,10 +592,12 @@ function wire() {
       geminiModel: $('#geminiModel').value,
     });
     modal.hidden = true;
+    keyValid = null;
     renderApiBadge();
+    validateKey();
     if ($('#patrolToggle').checked) startPatrol();
     $('#patrolSub').textContent = `auto-patrol every ${config.patrolSec}s`;
-    toast(config.hasKey ? 'API key saved locally — on-chain data unlocked.' : 'Settings saved (public API mode).', 'good');
+    toast(config.hasKey ? 'API key saved locally — validating with CoinGecko…' : 'Settings saved (public API mode).', 'good');
     log('sys', `Settings updated: API mode = ${config.isPro ? 'Analyst/Pro' : config.hasKey ? 'Demo key' : 'Public'}, AI narrative = ${config.hasGemini ? `Gemini (${config.geminiModel})` : 'built-in'}, patrol every ${config.patrolSec}s.`);
     if (state.current) renderNarrative();
     runScout();
