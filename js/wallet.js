@@ -1,9 +1,9 @@
 // Read-only wallet analysis. Connects to Phantom/Solflare if present,
 // or analyzes any pasted address. Never requests signatures or transactions.
 
-import { solana, cg } from './api.js';
-import { BASE58_RE } from './agent.js';
-import { WSOL } from './config.js';
+import { solana, cg } from './api.js?v=20261210c';
+import { BASE58_RE } from './agent.js?v=20261210c';
+import { WSOL } from './config.js?v=20261210c';
 
 export function getProvider() {
   if (typeof window === 'undefined') return null;
@@ -25,7 +25,7 @@ export async function analyzeWallet(address, onStep = () => {}) {
   const out = { address, holdings: [], flags: [] };
 
   onStep('Reading SOL balance and token accounts…');
-  const [balRes, spl, t22] = await Promise.allSettled([
+  const [balRes, spl0, t220] = await Promise.allSettled([
     solana.balance(address),
     solana.tokenAccounts(address),
     solana.tokenAccounts2022(address),
@@ -33,9 +33,27 @@ export async function analyzeWallet(address, onStep = () => {}) {
   if (balRes.status === 'rejected') throw new Error('Solana RPC could not read this wallet right now (public endpoints throttled). Please retry in a few seconds.');
   const bal = balRes.value;
   out.solBalance = (bal?.value ?? 0) / 1e9;
-  if (spl.status === 'rejected' && t22.status === 'rejected') {
-    throw new Error('Solana RPC could not read token accounts right now (public endpoints throttled). Please retry in a few seconds.');
+  let splRes = spl0, t22Res = t220;
+  if (splRes.status === 'rejected' && t22Res.status === 'rejected') {
+    // One paced retry: public RPC throttling is usually transient.
+    onStep('Token accounts throttled — retrying once…');
+    await new Promise(r => setTimeout(r, 3000));
+    [splRes, t22Res] = await Promise.allSettled([solana.tokenAccounts(address), solana.tokenAccounts2022(address)]);
   }
+  if (splRes.status === 'rejected' && t22Res.status === 'rejected') {
+    // Graceful partial result: SOL balance is real evidence; token
+    // accounts are disclosed as unreadable instead of failing the panel.
+    out.tokenCount = 0;
+    out.partial = true;
+    const solPrice = await cg.solPrice().catch(() => null);
+    out.solPrice = solPrice;
+    out.solValueUsd = solPrice != null ? out.solBalance * solPrice : null;
+    out.totalValueUsd = out.solValueUsd ?? 0;
+    out.flags.push({ kind: 'warn', text: 'Token accounts could not be read right now (public Solana RPC endpoints throttled) — showing the verified SOL balance only. Retry in a few seconds for the full holdings analysis.' });
+    out.analyzedAt = new Date().toISOString();
+    return out;
+  }
+  const spl = splRes, t22 = t22Res;
   const accounts = [
     ...(spl.status === 'fulfilled' ? spl.value?.value || [] : []),
     ...(t22.status === 'fulfilled' ? t22.value?.value || [] : []),
