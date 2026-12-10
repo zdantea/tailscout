@@ -71,21 +71,57 @@ async function investigate(mint, { coinId = null, onTrace = () => {} } = {}) {
       cite('Price / market cap / FDV / 24h volume', `$${result.price ?? 'n/a'} · MC $${Math.round(result.marketCap || 0).toLocaleString()}`, 'CoinGecko contract endpoint', endpoint, fetchedAt, cgLink);
       done(sMarket, `${result.name} (${result.symbol}) · ${result.dex.pairs} DEX pairs · top venue ${result.dex.topDexName || 'n/a'}`);
     } catch (err) {
+      // Fallback chain: resolve identity via search → coin detail, so a
+      // transient contract-endpoint failure never turns a known token into
+      // "Unknown token" with $0 liquidity.
       try {
-        const { data } = await cg.tokenPrice([mint]);
-        const p = data[mint.toLowerCase()] || data[mint] || {};
-        result.price = p.usd ?? null;
-        result.marketCap = p.usd_market_cap ?? null;
-        result.volume24h = p.usd_24h_vol ?? null;
-        result.change24h = p.usd_24h_change ?? null;
-        result.name = coinId || 'Unknown token';
-        result.symbol = '';
-        result.dex = { volume: 0, pairs: 0, bestTrust: 0, topDexName: null, dexCount: 0 };
-        result.sources.market = 'CoinGecko token_price';
-        done(sMarket, `Contract lookup failed (${err.message}); using token price endpoint`, true);
+        let id = coinId || null;
+        if (!id) {
+          const { data: sr } = await cg.search(mint);
+          const hit = (sr.coins || []).find(c => c.platforms?.solana === mint) || (sr.coins || [])[0];
+          id = hit?.id || null;
+        }
+        if (!id) throw new Error('search found no CoinGecko coin for this mint');
+        const { data, fetchedAt, endpoint } = await cg.coinById(id);
+        const md = data.market_data || {};
+        result.coinId = data.id;
+        result.name = data.name;
+        result.symbol = (data.symbol || '').toUpperCase();
+        result.image = data.image?.small || data.image?.thumb || '';
+        result.categories = data.categories || [];
+        result.price = md.current_price?.usd ?? null;
+        result.change24h = md.price_change_percentage_24h ?? null;
+        result.change7d = md.price_change_percentage_7d ?? null;
+        result.change30d = md.price_change_percentage_30d ?? null;
+        result.marketCap = md.market_cap?.usd ?? null;
+        result.fdv = md.fully_diluted_valuation?.usd ?? null;
+        result.volume24h = md.total_volume?.usd ?? null;
+        result.dex = dexStatsFromTickers(data.tickers || []);
+        result.marketFetchedAt = fetchedAt; result.marketEndpoint = endpoint;
+        result.sources.market = 'CoinGecko coin detail (contract endpoint fallback)';
+        cite('Price / market cap / FDV / 24h volume', `$${result.price ?? 'n/a'} · MC $${Math.round(result.marketCap || 0).toLocaleString()}`, 'CoinGecko coin detail (fallback)', endpoint, fetchedAt, `https://www.coingecko.com/en/coins/${data.id}`);
+        done(sMarket, `Contract lookup failed (${err.message}); recovered identity via search → ${result.name} (${result.symbol}) · ${result.dex.pairs} DEX pairs`, true);
       } catch (err2) {
-        result.dex = { volume: 0, pairs: 0, bestTrust: 0, topDexName: null, dexCount: 0 };
-        done(sMarket, `Market data unavailable: ${err2.message}`, true);
+        try {
+          const { data } = await cg.tokenPrice([mint]);
+          const p = data[mint.toLowerCase()] || data[mint] || {};
+          result.price = p.usd ?? null;
+          result.marketCap = p.usd_market_cap ?? null;
+          result.volume24h = p.usd_24h_vol ?? null;
+          result.change24h = p.usd_24h_change ?? null;
+          result.name = coinId || 'Unknown token';
+          result.symbol = '';
+          result.dex = { volume: 0, pairs: 0, bestTrust: 0, topDexName: null, dexCount: 0 };
+          result.sources.market = 'CoinGecko token_price';
+          if (result.price == null) result.marketUnavailable = true;
+          done(sMarket, `Contract + search lookups failed; using token price endpoint${result.price == null ? ' (no price returned — market factors excluded)' : ''}`, true);
+        } catch (err3) {
+          result.dex = { volume: 0, pairs: 0, bestTrust: 0, topDexName: null, dexCount: 0 };
+          result.marketUnavailable = true;
+          result.name = result.name || 'Unknown token';
+          result.symbol = result.symbol || '';
+          done(sMarket, `Market data unavailable: ${err3.message} — market factors excluded from score`, true);
+        }
       }
     }
   }
@@ -225,13 +261,22 @@ async function investigate(mint, { coinId = null, onTrace = () => {} } = {}) {
     try {
       const cats = (result.categories || []).filter(c => !GENERIC_CATS.has(c));
       if (!result.coinId || !cats.length) { done(sPeers, 'No specific CoinGecko category for this token — peer benchmark skipped', true); return; }
-      const { data: list } = await cg.categoriesList();
+      let list;
+      try { ({ data: list } = await cg.categoriesList()); }
+      catch { await new Promise(r => setTimeout(r, 2000)); ({ data: list } = await cg.categoriesList()); }
       const byName = Object.fromEntries((list || []).map(c => [c.name, c.category_id]));
       const catName = cats.find(c => byName[c]) || cats[0];
       const catId = byName[catName];
       if (!catId) { done(sPeers, `Category "${catName}" has no markets id — benchmark skipped`, true); return; }
-      const { data, fetchedAt, endpoint } = await cg.categoryMarkets(catId, 12);
-      const rows = (data || []).filter(c => c.id !== result.coinId).slice(0, 5).map(c => ({
+      const { data, fetchedAt, endpoint } = await cg.categoryMarkets(catId, 25);
+      // Prefer Solana-ecosystem peers when the category offers them; the
+      // category endpoint is cross-chain, so label the set honestly.
+      let solIds = new Set();
+      try { const { data: sm } = await cg.solanaMarkets(50); solIds = new Set((sm || []).map(c => c.id)); } catch { /* cross-chain peers still usable */ }
+      const allRows = (data || []).filter(c => c.id !== result.coinId);
+      const solRows = allRows.filter(c => solIds.has(c.id));
+      const peerSet = solRows.length >= 3 ? solRows : allRows;
+      const rows = peerSet.slice(0, 5).map(c => ({
         id: c.id, name: c.name, symbol: (c.symbol || '').toUpperCase(),
         marketCap: c.market_cap ?? null, volume24h: c.total_volume ?? null,
         change24h: c.price_change_percentage_24h_in_currency ?? c.price_change_percentage_24h ?? null,
@@ -241,7 +286,7 @@ async function investigate(mint, { coinId = null, onTrace = () => {} } = {}) {
       const rank = all.indexOf(result.marketCap || 0) + 1;
       const wSum = rows.reduce((s, p) => s + (p.marketCap || 0), 0);
       const catMove = wSum > 0 ? rows.reduce((s, p) => s + (p.change24h || 0) * (p.marketCap || 0), 0) / wSum : null;
-      result.peers = { category: catName, categoryId: catId, rows, selfRank: rank, of: rows.length + 1, categoryMove24h: catMove, fetchedAt, endpoint };
+      result.peers = { category: catName + (solRows.length >= 3 ? ' · Solana peers' : ' · cross-chain category peers'), categoryId: catId, rows, selfRank: rank, of: rows.length + 1, categoryMove24h: catMove, fetchedAt, endpoint };
       cite('Peer benchmark', `#${rank} of ${rows.length + 1} by market cap in ${catName}`, 'CoinGecko category markets', endpoint, fetchedAt, `https://www.coingecko.com/en/categories/${catId}`);
       done(sPeers, `${result.symbol} ranks #${rank} of ${rows.length + 1} by market cap among ${catName} peers · category 24h move ${catMove != null ? catMove.toFixed(1) + '%' : 'n/a'} (market-cap weighted)`);
     } catch (err) {
@@ -325,8 +370,10 @@ function logScore(value, good, great) {
 export function scoreInvestigation(r) {
   const factors = [];
 
-  // Liquidity depth (25)
-  {
+  const marketMissing = r.marketUnavailable || (r.price == null && !(r.dex?.pairs) && !r.pools?.length);
+  // Liquidity depth (25) — excluded when there is no market evidence at all,
+  // so a data outage never masquerades as a $0-liquidity verdict.
+  if (!marketMissing) {
     const liq = r.liquidityUsd || 0;
     let score = logScore(liq, 5_000, 2_000_000);
     if (r.liquidityEstimated) score = Math.min(score, 70); // volume proxy is weaker evidence
@@ -343,7 +390,7 @@ export function scoreInvestigation(r) {
   }
 
   // Market health (20): size, FDV discipline, turnover
-  {
+  if (!marketMissing) {
     const mc = r.marketCap || 0;
     const sizeScore = logScore(mc, 50_000, 100_000_000);
     let fdvScore = 60;
@@ -389,7 +436,7 @@ export function scoreInvestigation(r) {
   }
 
   // Momentum sanity (10): reward steady interest, penalize vertical pumps & death spirals
-  {
+  if (!marketMissing) {
     const c24 = r.change24h ?? 0; const c7 = r.change7d ?? 0;
     let score = 55;
     if (c24 > 300) score = 15; else if (c24 > 150) score = 30; else if (c24 > 60) score = 45;
