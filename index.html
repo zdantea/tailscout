@@ -62,7 +62,9 @@
       <button class="chip active" data-mode="scout" type="button">Agent picks</button>
       <button class="chip" data-mode="trending" type="button">Trending</button>
       <button class="chip" data-mode="volume" type="button">Top volume</button>
+      <button class="chip" data-mode="newpools" type="button">New pools (Analyst)</button>
     </div>
+    <div id="newPoolBrief" class="newpool-brief" hidden></div>
     <ul class="token-list" id="scoutList"></ul>
     <p class="panel-foot"><span class="attrib">Data by CoinGecko API</span> · <span id="scoutSource">Solana ecosystem markets</span></p>
   </section>
@@ -88,6 +90,7 @@
         <div class="score-box">
           <div class="score-num" id="scoreNum">–</div>
           <div class="score-verdict" id="scoreVerdict">—</div>
+          <div class="score-coverage" id="scoreCoverage" title="Evidence coverage: how many of the 6 scoring factors had live data this run">evidence —</div>
         </div>
       </div>
       <div class="price-row">
@@ -97,13 +100,18 @@
         <div><span class="pr-label">24h volume</span><span class="pr-val" id="tokVol">—</span></div>
         <div><span class="pr-label">Liquidity</span><span class="pr-val" id="tokLiq">—</span></div>
       </div>
+      <p class="price-source" id="priceSource"></p>
       <canvas id="priceChart" height="120" aria-label="7 day price chart"></canvas>
+      <div id="movementBox" hidden></div>
+      <div id="peersBox" hidden></div>
       <h5 class="trace-title">Agent trace <span class="panel-sub">— every tool call, in order</span></h5>
       <ol class="trace" id="agentTrace"></ol>
       <h5 class="trace-title">Score breakdown</h5>
       <div id="factorList"></div>
+      <div id="decisionBox"></div>
       <h5 class="trace-title">Agent verdict &amp; reasons</h5>
       <div class="verdict-box" id="verdictBox"></div>
+      <div id="citationsBox"></div>
       <div class="narrative-box" id="aiNarrative" aria-live="polite"></div>
       <div class="action-row">
         <button class="btn btn-primary" id="watchBtn" type="button">＋ Watch this token</button>
@@ -128,6 +136,7 @@
       <label class="patrol-toggle"><input type="checkbox" id="patrolToggle" checked> auto-patrol</label>
     </div>
     <h5 class="trace-title">Alerts</h5>
+    <div id="alertBanner" class="alert-banner" hidden></div>
     <ul class="alert-list" id="alertList"></ul>
     <p class="panel-foot"><span class="attrib">Data by CoinGecko API</span></p>
   </aside>
@@ -166,15 +175,15 @@
   <div class="think-grid">
     <div class="think-card">
       <h4>1 · Research</h4>
-      <p>The agent scans Solana's long tail with live <strong>CoinGecko API</strong> data, then investigates each candidate with six tool calls: market data, mint/freeze authority, DEX liquidity, holder concentration, on-chain activity, and 7-day price history. Every call appears in the <strong>agent trace</strong> above, in order, with its source.</p>
+      <p>The agent scans Solana's long tail with live <strong>CoinGecko API</strong> data — including, with an Analyst key, <strong>megafilter</strong> screening of brand-new pools with explicit keep/reject reasons — then investigates each candidate: market data, mint/freeze authority, DEX liquidity, holder concentration, on-chain activity, 7-day price history, same-category peers, and movement context. Every call appears in the <strong>agent trace</strong> above, in order, and every figure links to the data behind it.</p>
     </div>
     <div class="think-card">
       <h4>2 · Decide</h4>
-      <p>A <strong>deterministic weighted engine</strong> grades each token 0–100: liquidity depth (25), market health (20), holder distribution (20), mint authority (15), momentum sanity (10), on-chain activity (10). If a data source is unavailable, that factor is <strong>excluded and re-weighted — and the brief says so</strong>. No score is ever guessed, and no language model computes or alters the score.</p>
+      <p>A <strong>deterministic weighted engine</strong> grades each token 0–100: liquidity depth (25), market health (20), holder distribution (20), mint authority (15), momentum sanity (10), on-chain activity (10). If a data source is unavailable, that factor is <strong>excluded and re-weighted — and the brief says so</strong>, next to an <strong>evidence-coverage</strong> indicator (e.g. 6/6 factors) so a high score on thin evidence never looks as trustworthy as the same score on full evidence. Each investigation ends with an <strong>agent decision record</strong>: candidate → screening → evidence evaluation → disposition. No score is ever guessed, and no language model computes or alters the score.</p>
     </div>
     <div class="think-card">
       <h4>3 · Monitor</h4>
-      <p>Watched tokens are patrolled on a configurable interval. The agent diffs snapshots and fires alerts on material change (≥15% move between patrols, ≥40% 24h drop), logging every observation and decision in the activity feed.</p>
+      <p>TailScout is an <strong>autonomous observer</strong>: watched tokens are patrolled on a configurable interval, snapshots are diffed, and on material change (≥15% move between patrols, ≥40% 24h drop) the agent <strong>re-investigates the token by itself</strong>, updates its score, and alerts you with the before/after evidence. Every observation and decision lands in the activity feed — open this page and it is already working, no clicks required.</p>
     </div>
     <div class="think-card">
       <h4>4 · Act &amp; explain</h4>
