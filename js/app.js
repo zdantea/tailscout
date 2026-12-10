@@ -220,7 +220,7 @@ async function runScout() {
     watchingStatus();
   } catch (err) {
     // Offline fallback: recorded snapshot, clearly labeled.
-    const coins = SNAPSHOT.markets.filter(c => !EXCLUDE_SYMBOLS.has((c.symbol || '').toLowerCase()));
+    const coins = SNAPSHOT.markets.filter(c => !EXCLUDE_SYMBOLS.has((c.symbol || '').toLowerCase()) && (!c.market_cap || c.market_cap <= 500_000_000));
     state.scoutTokens = [...coins].sort((a, b) => scoutScore(b) - scoutScore(a)).slice(0, 14).map(c => ({
       coinId: c.id, name: c.name, symbol: c.symbol, image: c.image, price: c.current_price,
       change24h: c.price_change_percentage_24h, sub: `MCap ${fmtUsd(c.market_cap)} · Vol ${fmtUsd(c.total_volume)} · snapshot`,
