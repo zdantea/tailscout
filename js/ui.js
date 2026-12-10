@@ -92,7 +92,7 @@ export function renderFactors(factors) {
     div.innerHTML = `
       <div class="factor-head"><span>${escapeHtml(f.label)} <span class="muted">(weight ${f.weight})</span></span><span class="f-score">${f.score}/100</span></div>
       <div class="factor-bar"><div class="factor-fill ${f.score < 40 ? 'low' : ''}" style="width:${f.score}%"></div></div>
-      <div class="factor-note">${escapeHtml(f.note)} <span class="muted">[${escapeHtml(f.source)}]</span></div>`;
+      <div class="factor-note">${escapeHtml(f.note)} <span class="muted">[${escapeHtml(f.source)}${f.cite?.endpoint ? ' · ' + escapeHtml(f.cite.endpoint) : ''}${f.cite?.fetchedAt ? ' · fetched ' + new Date(f.cite.fetchedAt).toLocaleTimeString() : ''}]</span>${f.cite?.link ? ` <a class="cite-link" href="${escapeHtml(f.cite.link)}" target="_blank" rel="noopener">verify ↗</a>` : ''}</div>`;
     el.appendChild(div);
   }
 }
@@ -125,6 +125,42 @@ export function drawChart(canvas, points) {
   ctx.fill();
   ctx.fillStyle = '#93a4c0'; ctx.font = '11px sans-serif';
   ctx.fillText('7d · ' + fmtPrice(prices[0]) + ' → ' + fmtPrice(prices[prices.length - 1]), 10, 16);
+}
+
+export function renderPeers(peers, self) {
+  const el = $('#peersBox');
+  if (!el) return;
+  if (!peers) { el.innerHTML = ''; el.hidden = true; return; }
+  el.hidden = false;
+  const rows = peers.rows.map(p => `<tr><td>${escapeHtml(p.name)} <span class="muted">${escapeHtml(p.symbol)}</span></td><td class="num">${fmtUsd(p.marketCap)}</td><td class="num">${fmtUsd(p.volume24h)}</td><td class="num ${pctClass(p.change24h)}">${fmtPct(p.change24h)}</td></tr>`).join('');
+  el.innerHTML = `<h5 class="trace-title">Same-category peers <span class="panel-sub">— ${escapeHtml(peers.category)} · Data by CoinGecko API</span></h5>
+    <p class="peer-rank">${escapeHtml(self?.symbol || 'This token')} ranks <strong>#${peers.selfRank} of ${peers.of}</strong> by market cap in this set · category 24h move ${peers.categoryMove24h != null ? fmtPct(peers.categoryMove24h) : '—'} (market-cap weighted). Peer sets are small (≤6): context, not a statistical benchmark. <span class="muted">[${escapeHtml(peers.endpoint)} · fetched ${new Date(peers.fetchedAt).toLocaleTimeString()}]</span></p>
+    <div style="overflow-x:auto"><table class="pf-table"><thead><tr><th>Peer</th><th class="num">Market cap</th><th class="num">24h volume</th><th class="num">24h</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+}
+
+export function renderMovement(movement) {
+  const el = $('#movementBox');
+  if (!el) return;
+  if (!movement) { el.innerHTML = ''; el.hidden = true; return; }
+  el.hidden = false;
+  el.innerHTML = `<h5 class="trace-title">Why did it move? <span class="panel-sub">— movement context, every claim cited</span></h5>
+    <p class="peer-rank">24h change <strong class="${pctClass(movement.change24h)}">${fmtPct(movement.change24h)}</strong>. Context below is correlation with sources attached — not proven cause.</p>
+    <ul class="movement-list">${movement.claims.map(c => `<li>${escapeHtml(c.text)} <span class="muted">[${escapeHtml(c.source)} · ${escapeHtml(c.endpoint)} · fetched ${new Date(c.fetchedAt).toLocaleTimeString()}]</span></li>`).join('')}</ul>`;
+}
+
+export function renderDecision(steps) {
+  const el = $('#decisionBox');
+  if (!el) return;
+  el.innerHTML = `<h5 class="trace-title">Agent decision record <span class="panel-sub">— why the agent acted, and where its confidence stops</span></h5>
+    <ol class="decision-list">${steps.map(s => `<li><strong>${escapeHtml(s.title)}:</strong> ${escapeHtml(s.text)}</li>`).join('')}</ol>`;
+}
+
+export function renderCitations(citations) {
+  const el = $('#citationsBox');
+  if (!el) return;
+  if (!citations?.length) { el.innerHTML = ''; return; }
+  el.innerHTML = `<h5 class="trace-title">Sources <span class="panel-sub">— every figure traceable to the data behind it</span></h5>
+    <ul class="citation-list">${citations.map(c => `<li><strong>${escapeHtml(c.label)}:</strong> ${escapeHtml(c.value)} <span class="muted">[${escapeHtml(c.source)} · ${escapeHtml(c.endpoint)} · fetched ${new Date(c.fetchedAt).toLocaleTimeString()}]</span>${c.link ? ` <a class="cite-link" href="${escapeHtml(c.link)}" target="_blank" rel="noopener">verify ↗</a>` : ''}</li>`).join('')}</ul>`;
 }
 
 export function escapeHtml(s) {
