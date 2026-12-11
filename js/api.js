@@ -2,7 +2,7 @@
 // Includes a serial request queue, TTL cache (memory + localStorage),
 // and exponential backoff on HTTP 429 so the public tier stays usable.
 
-import { config, store, SOLANA_RPC_ENDPOINTS } from './config.js?v=20261210c';
+import { config, store, SOLANA_RPC_ENDPOINTS } from './config.js?v=20261211a';
 
 const memCache = new Map();
 
@@ -169,7 +169,7 @@ export async function rpc(method, params = [], { retries = 2, timeoutMs = 7000, 
 export const solana = {
   mintInfo: (mint) => rpc('getAccountInfo', [mint, { encoding: 'jsonParsed' }]),
   tokenSupply: (mint) => rpc('getTokenSupply', [mint]),
-  largestAccounts: (mint) => rpc('getTokenLargestAccounts', [mint], { retries: 1 }),
+  largestAccounts: (mint) => rpc('getTokenLargestAccounts', [mint], { retries: 2 }),
   signatures: (address, limit = 20) => rpc('getSignaturesForAddress', [address, { limit }]),
   balance: (owner) => rpc('getBalance', [owner]),
   // Heavy call: longer timeout, start from the less-throttled endpoints.

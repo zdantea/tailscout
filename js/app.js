@@ -1,17 +1,17 @@
 // TailScout app bootstrap: scout scan, investigation flow, watchlist,
 // wallet analysis, settings, and the guided tour.
 
-import { cg, solana } from './api.js?v=20261210c';
-import { config, EXCLUDE_SYMBOLS } from './config.js?v=20261210c';
-import { investigate, scoreInvestigation, buildBriefMarkdown, buildDecisionRecord, BASE58_RE } from './agent.js?v=20261210c';
+import { cg, solana } from './api.js?v=20261211a';
+import { config, EXCLUDE_SYMBOLS } from './config.js?v=20261211a';
+import { investigate, scoreInvestigation, buildBriefMarkdown, buildDecisionRecord, BASE58_RE } from './agent.js?v=20261211a';
 import {
   bus, getWatchlist, addToWatch, removeFromWatch, updateWatchScore, getAlerts, getLog, log,
   getStats, bumpStat, patrolOnce, startPatrol, stopPatrol,
-} from './monitor.js?v=20261210c';
-import { analyzeWallet, connectWallet } from './wallet.js?v=20261210c';
-import { templateNarrative, geminiNarrative } from './narrative.js?v=20261210c';
-import { $, fmtUsd, fmtPrice, fmtPct, pctClass, shortAddr, timeAgo, verdictClass, toast, tokenRow, renderTrace, renderFactors, renderPeers, renderMovement, renderDecision, renderCitations, drawChart, escapeHtml } from './ui.js?v=20261210c';
-import { SNAPSHOT } from './snapshot.js?v=20261210c';
+} from './monitor.js?v=20261211a';
+import { analyzeWallet, connectWallet } from './wallet.js?v=20261211a';
+import { templateNarrative, geminiNarrative } from './narrative.js?v=20261211a';
+import { $, fmtUsd, fmtPrice, fmtPct, pctClass, shortAddr, timeAgo, verdictClass, toast, tokenRow, renderTrace, renderFactors, renderPeers, renderMovement, renderDecision, renderCitations, drawChart, escapeHtml } from './ui.js?v=20261211a';
+import { SNAPSHOT } from './snapshot.js?v=20261211a';
 
 const state = {
   scoutMode: 'scout',
@@ -606,7 +606,7 @@ function wire() {
     runScout();
   });
   $('#clearCacheBtn').addEventListener('click', () => {
-    import('./config.js?v=20261210c').then(m => m.store.clearCache());
+    import('./config.js?v=20261211a').then(m => m.store.clearCache());
     toast('Cached data cleared.');
   });
 

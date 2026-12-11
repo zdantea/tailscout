@@ -9,7 +9,7 @@
 //     language from the same facts. It explains the score; it never changes
 //     it. On any error the caller falls back to the template and says so.
 
-import { config } from './config.js?v=20261210c';
+import { config } from './config.js?v=20261211a';
 
 export function templateNarrative(r, scored) {
   const name = `${r.name || 'This token'}${r.symbol ? ` (${r.symbol})` : ''}`;

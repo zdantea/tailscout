@@ -1,9 +1,9 @@
 // Read-only wallet analysis. Connects to Phantom/Solflare if present,
 // or analyzes any pasted address. Never requests signatures or transactions.
 
-import { solana, cg } from './api.js?v=20261210c';
-import { BASE58_RE } from './agent.js?v=20261210c';
-import { WSOL } from './config.js?v=20261210c';
+import { solana, cg } from './api.js?v=20261211a';
+import { BASE58_RE } from './agent.js?v=20261211a';
+import { WSOL } from './config.js?v=20261211a';
 
 export function getProvider() {
   if (typeof window === 'undefined') return null;

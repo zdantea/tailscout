@@ -5,8 +5,8 @@
 // Decision: weighted factor scores → 0–100 score + verdict + reasons.
 // Every step emits a trace event so the UI can show the agent's tool calls.
 
-import { cg, solana } from './api.js?v=20261210c';
-import { config } from './config.js?v=20261210c';
+import { cg, solana } from './api.js?v=20261211a';
+import { config } from './config.js?v=20261211a';
 
 export const BASE58_RE = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
 
@@ -268,11 +268,16 @@ async function investigate(mint, { coinId = null, onTrace = () => {} } = {}) {
       const catName = cats.find(c => byName[c]) || cats[0];
       const catId = byName[catName];
       if (!catId) { done(sPeers, `Category "${catName}" has no markets id — benchmark skipped`, true); return; }
-      const { data, fetchedAt, endpoint } = await cg.categoryMarkets(catId, 25);
+      let catRes;
+      try { catRes = await cg.categoryMarkets(catId, 25); }
+      catch { await new Promise(r => setTimeout(r, 3000)); catRes = await cg.categoryMarkets(catId, 25); }
+      const { data, fetchedAt, endpoint } = catRes;
       // Prefer Solana-ecosystem peers when the category offers them; the
       // category endpoint is cross-chain, so label the set honestly.
+      // Reuse the scout feed's cached markets call (perPage 100) instead of
+      // spending a second public-tier request.
       let solIds = new Set();
-      try { const { data: sm } = await cg.solanaMarkets(50); solIds = new Set((sm || []).map(c => c.id)); } catch { /* cross-chain peers still usable */ }
+      try { const { data: sm } = await cg.solanaMarkets(100); solIds = new Set((sm || []).map(c => c.id)); } catch { /* cross-chain peers still usable */ }
       const allRows = (data || []).filter(c => c.id !== result.coinId);
       const solRows = allRows.filter(c => solIds.has(c.id));
       const peerSet = solRows.length >= 3 ? solRows : allRows;

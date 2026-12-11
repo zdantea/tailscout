@@ -2,8 +2,8 @@
 // Every cycle it re-reads prices for watched tokens, compares against the
 // previous snapshot, and fires alerts on material changes.
 
-import { cg } from './api.js?v=20261210c';
-import { store, config } from './config.js?v=20261210c';
+import { cg } from './api.js?v=20261211a';
+import { store, config } from './config.js?v=20261211a';
 
 export const bus = new EventTarget();
 export function emit(type, detail) { bus.dispatchEvent(new CustomEvent(type, { detail })); }
