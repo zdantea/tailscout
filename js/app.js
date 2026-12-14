@@ -1,17 +1,17 @@
 // TailScout app bootstrap: scout scan, investigation flow, watchlist,
 // wallet analysis, settings, and the guided tour.
 
-import { cg, solana } from './api.js?v=20261214b';
-import { config, EXCLUDE_SYMBOLS } from './config.js?v=20261214b';
-import { investigate, scoreInvestigation, buildBriefMarkdown, buildBriefJson, buildDecisionRecord, BASE58_RE } from './agent.js?v=20261214b';
+import { cg, solana } from './api.js?v=20261214c';
+import { config, EXCLUDE_SYMBOLS } from './config.js?v=20261214c';
+import { investigate, scoreInvestigation, buildBriefMarkdown, buildBriefJson, buildDecisionRecord, BASE58_RE } from './agent.js?v=20261214c';
 import {
   bus, getWatchlist, addToWatch, removeFromWatch, updateWatchScore, getAlerts, getLog, log,
   getStats, bumpStat, patrolOnce, startPatrol, stopPatrol,
-} from './monitor.js?v=20261214b';
-import { analyzeWallet, connectWallet } from './wallet.js?v=20261214b';
-import { templateNarrative, geminiNarrative } from './narrative.js?v=20261214b';
-import { $, fmtUsd, fmtPrice, fmtPct, pctClass, shortAddr, timeAgo, verdictClass, toast, tokenRow, renderTrace, renderFactors, renderPeers, renderMovement, renderDecision, renderCitations, drawChart, escapeHtml } from './ui.js?v=20261214b';
-import { SNAPSHOT } from './snapshot.js?v=20261214b';
+} from './monitor.js?v=20261214c';
+import { analyzeWallet, connectWallet } from './wallet.js?v=20261214c';
+import { templateNarrative, geminiNarrative } from './narrative.js?v=20261214c';
+import { $, fmtUsd, fmtPrice, fmtPct, pctClass, shortAddr, timeAgo, verdictClass, toast, tokenRow, renderTrace, renderFactors, renderPeers, renderMovement, renderDecision, renderCitations, drawChart, escapeHtml } from './ui.js?v=20261214c';
+import { SNAPSHOT } from './snapshot.js?v=20261214c';
 
 const state = {
   scoutMode: 'scout',
@@ -88,7 +88,7 @@ async function runNewPoolScout() {
   $('#scoutList').innerHTML = '<li class="skeleton"><span class="spinner"></span>Agent is screening new Solana pools…</li>';
   if (!config.isPro) {
     brief.hidden = false;
-    brief.innerHTML = `<strong>New-pool scout needs a CoinGecko Analyst key.</strong> This mode screens brand-new Solana pools through CoinGecko's Analyst-exclusive megafilter endpoint, then the agent applies its own rules (liquidity floor, mint/freeze authority, activity) and investigates survivors. Add your Analyst key in Settings to unlock it — hackathon builders claim a free key via the Long Tail access form (deadline 12 Dec 23:59 UTC). No placeholder data is shown without a key. <span class="muted">Data by CoinGecko API</span>`;
+    brief.innerHTML = `<strong>New-pool scout needs a CoinGecko Analyst key.</strong> This mode screens brand-new Solana pools through CoinGecko's Analyst-exclusive megafilter endpoint, then the agent applies its own rules (liquidity floor, mint/freeze authority, activity) and investigates survivors. Add your Analyst key in Settings to unlock it. No placeholder data is shown without a key — and actual pool reserves in investigations already work keyless via GeckoTerminal. <span class="muted">Data by CoinGecko API</span>`;
     $('#scoutList').innerHTML = '<li class="skeleton">Analyst mode only — the public scout modes above work without a key.</li>';
     $('#scoutSource').textContent = 'Megafilter (Analyst) — key required';
     log('sys', 'New-pool scout requested without an Analyst key — explained the gate, showed no placeholder data.');
@@ -630,7 +630,7 @@ function wire() {
     runScout();
   });
   $('#clearCacheBtn').addEventListener('click', () => {
-    import('./config.js?v=20261214b').then(m => m.store.clearCache());
+    import('./config.js?v=20261214c').then(m => m.store.clearCache());
     toast('Cached data cleared.');
   });
 

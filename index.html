@@ -30,11 +30,11 @@
 
 <section class="hero">
   <div class="hero-text">
-    <h2>An agent that hunts the long tail so you don't have to.</h2>
+    <h2>Every score shows its evidence. Missing data is never guessed.</h2>
     <p>TailScout scans Solana's long tail with live <strong>CoinGecko API</strong> data on startup and on demand, automatically investigates its leading candidate (others on demand) with a multi-signal on-chain investigation, scores it transparently, patrols your watchlist in this browser tab for material price changes, and tells you exactly why it decided what it decided.</p>
     <div class="hero-cta">
       <button class="btn btn-primary" id="runScoutBtn" type="button">▶ Run scout scan</button>
-      <button class="btn btn-ghost" id="videoBtn" type="button">🎬 Watch the 2-minute demo</button>
+      <button class="btn btn-ghost" id="videoBtn" type="button">🎬 Watch the demo (2:44)</button>
       <button class="btn btn-ghost" id="tourBtn" type="button">Run the guided tour</button>
     </div>
     <p class="hero-note">No login needed. Wallet connect is read-only and optional. The agent auto-investigates its top scout pick on load — watch it work below. <span class="attrib">Data by CoinGecko API</span></p>
@@ -177,15 +177,15 @@
   <div class="think-grid">
     <div class="think-card">
       <h4>1 · Research</h4>
-      <p>The agent scans Solana's long tail with live <strong>CoinGecko API</strong> data — including, with an Analyst key, <strong>megafilter</strong> screening of brand-new pools with explicit keep/reject reasons — then automatically investigates its leading candidate (others on demand): market data, mint/freeze authority, DEX liquidity, observed holder concentration, on-chain activity, 7-day price history, same-category peers, and movement context. Every call appears in the <strong>agent trace</strong> above, in order, and every figure links to the data behind it.</p>
+      <p>The agent scans Solana's long tail with live <strong>CoinGecko API</strong> data — including, with an Analyst key, <strong>megafilter</strong> screening of brand-new pools with explicit keep/reject reasons — then automatically investigates its leading candidate (others on demand): market data, mint/freeze authority, DEX liquidity, observed holder concentration, on-chain activity, 7-day price history, same-category peers, and movement context. Every call appears in the <strong>agent trace</strong> above, in order, and the figures carry endpoint and fetch-time provenance.</p>
     </div>
     <div class="think-card">
       <h4>2 · Decide</h4>
-      <p>A <strong>deterministic weighted engine</strong> grades each token 0–100: liquidity depth (25), market health (20), observed holder concentration (20), mint authority (15), momentum sanity (10), on-chain activity (10). The 0–100 grade is a screening score, not a probability that a token is safe. If a data source is unavailable, that factor is <strong>excluded and re-weighted — and the brief says so</strong>, next to an <strong>evidence-coverage</strong> indicator (e.g. 6/6 factors) so a high score on thin evidence never looks as trustworthy as the same score on full evidence. A <strong>hard-block gate</strong> caps any token with live mint + freeze authority on a thin market: under $25k in <em>actual pool reserves</em> (Analyst data) caps at Caution and under $5k at Avoid; in public mode a separate labelled rule caps at Caution when <em>estimated</em> DEX volume is under $5k — estimates are never presented as measured reserves. No other factor can outvote the gate. Each investigation ends with an <strong>agent decision record</strong>: candidate → screening → evidence evaluation → disposition. No score is ever guessed, and no language model computes or alters the score.</p>
+      <p>A <strong>deterministic weighted engine</strong> grades each token 0–100: liquidity depth (25), market health (20), observed holder concentration (20), mint authority (15), momentum sanity (10), on-chain activity (10). The 0–100 grade is a screening score, not a probability that a token is safe. If a data source is unavailable, that factor is <strong>excluded and re-weighted — and the brief says so</strong>, next to an <strong>evidence-coverage</strong> indicator (e.g. 6/6 factors) so a high score on thin evidence never looks as trustworthy as the same score on full evidence. A <strong>hard-block gate</strong> caps any token with live mint + freeze authority on a thin market: under $25k in <em>actual pool reserves</em> — read with no key via CoinGecko's GeckoTerminal keyless API in public mode, or the Analyst on-chain API with a key — caps at Caution and under $5k at Avoid; only if that reserve read is unavailable does a separate labelled rule cap at Caution when <em>estimated</em> DEX volume is under $5k — estimates are never presented as measured reserves. No other factor can outvote the gate. Each investigation ends with an <strong>agent decision record</strong>: candidate → screening → evidence evaluation → disposition. No score is ever guessed, and no language model computes or alters the score.</p>
     </div>
     <div class="think-card">
       <h4>3 · Monitor</h4>
-      <p>TailScout is a <strong>browser-based autonomous watchlist monitor</strong>: while this tab stays open, watched tokens are re-priced on a configurable interval and snapshots are diffed. Patrol itself only detects price changes; on material change (≥15% move between patrols, ≥40% 24h drop) it queues a <strong>full re-investigation by itself</strong>, updates the score, and alerts you with the before/after evidence. Drop alerts are suppressed until recovery above −35% (6-hour cooldown), so a token sitting below −40% does not spam. Patrol stops when the tab closes — there is no 24/7 backend. Every observation and decision lands in the activity feed.</p>
+      <p>TailScout's monitor is <strong>browser-based</strong>: while this tab stays open, watched tokens are re-priced on a configurable interval and snapshots are diffed. Patrol itself only detects price changes; on material change (≥15% move between patrols, ≥40% 24h drop) it queues a <strong>full re-investigation by itself</strong>, updates the score, and alerts you with the before/after evidence. Drop alerts are suppressed until recovery above −35% (6-hour cooldown), so a token sitting below −40% does not spam. Patrol stops when the tab closes — there is no 24/7 backend. Every observation and decision lands in the activity feed.</p>
     </div>
     <div class="think-card">
       <h4>4 · Act &amp; explain</h4>
@@ -204,7 +204,7 @@
 <div class="modal-backdrop" id="settingsModal" hidden>
   <div class="modal" role="dialog" aria-labelledby="settingsTitle">
     <h3 id="settingsTitle">Settings</h3>
-    <p class="small">TailScout works out of the box on CoinGecko's public API. Add your own CoinGecko API key to unlock on-chain pool data (trending/new pools, observed holder concentration) and higher rate limits. Your key is stored only in this browser's local storage and is sent only to CoinGecko.</p>
+    <p class="small">TailScout works out of the box on CoinGecko's public API. Actual pool reserves already work with no key (GeckoTerminal keyless API). Add your own CoinGecko API key to unlock trending/new pools, megafilter screening, holder analytics, AI Coin Insights and higher rate limits. Your key is stored only in this browser's local storage and is sent only to CoinGecko.</p>
     <label class="field"><span>CoinGecko API key</span>
       <input id="apiKeyInput" type="password" placeholder="CG-…" autocomplete="off" spellcheck="false">
     </label>
@@ -239,7 +239,6 @@
       <button class="btn btn-ghost" id="settingsCancel" type="button">Cancel</button>
       <button class="btn btn-primary" id="settingsSave" type="button">Save</button>
     </div>
-    <p class="small muted">Hackathon builders: claim a free Analyst key from the Long Tail Builder Kit access form (deadline 12 Dec 23:59 UTC).</p>
   </div>
 </div>
 
@@ -247,7 +246,7 @@
 <div class="modal-backdrop" id="videoModal" hidden>
   <div class="modal modal-video" role="dialog" aria-labelledby="videoTitle">
     <div class="modal-head">
-      <h3 id="videoTitle">TailScout demo (2:05)</h3>
+      <h3 id="videoTitle">TailScout demo (2:44)</h3>
       <button class="btn btn-ghost btn-sm" id="videoClose" type="button">✕ Close</button>
     </div>
     <video id="demoVideo" controls playsinline preload="metadata"></video>
@@ -257,6 +256,6 @@
 
 <div class="toast-wrap" id="toastWrap" aria-live="polite"></div>
 
-<script type="module" src="js/app.js?v=20261214b"></script>
+<script type="module" src="js/app.js?v=20261214c"></script>
 </body>
 </html>

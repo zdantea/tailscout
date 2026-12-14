@@ -2,7 +2,7 @@
 // Includes a serial request queue, TTL cache (memory + localStorage),
 // and exponential backoff on HTTP 429 so the public tier stays usable.
 
-import { config, store, SOLANA_RPC_ENDPOINTS } from './config.js?v=20261214b';
+import { config, store, SOLANA_RPC_ENDPOINTS } from './config.js?v=20261214c';
 
 const memCache = new Map();
 
@@ -135,6 +135,56 @@ export const cg = {
   categoryMarkets: (categoryId, perPage = 12) =>
     cgFetch(`/coins/markets?vs_currency=usd&category=${encodeURIComponent(categoryId)}&order=market_cap_desc&per_page=${perPage}&page=1&price_change_percentage=24h`, { ttl: 180_000 }),
   categoriesList: () => cgFetch('/coins/categories/list', { ttl: 3_600_000 }),
+};
+
+// ---- GeckoTerminal keyless public API (CoinGecko on-chain DEX data) ----
+// Verified 14 Dec 2026 against CoinGecko docs (Keyless Public API) and the
+// live endpoint: no key, CORS `access-control-allow-origin: *`, pool objects
+// carry reserve_in_usd. Docs quote a shared IP pool of ~5 calls/min
+// (dynamic), so calls are serialised with 12s pacing, cached 5 minutes,
+// and a caller that would wait >9s in the queue gets a fast failure so the
+// agent can fall back to its labelled volume estimate instead of hanging.
+let gtQueue = Promise.resolve();
+let gtLastCallAt = 0;
+function gtPaced(fn) {
+  const wait = Math.max(0, gtLastCallAt + 12_000 - Date.now());
+  if (wait > 9_000) return Promise.reject(new Error('GeckoTerminal keyless queue busy (rate-limit pacing)'));
+  const run = async () => {
+    const w = Math.max(0, gtLastCallAt + 12_000 - Date.now());
+    if (w) await new Promise(r => setTimeout(r, w));
+    gtLastCallAt = Date.now();
+    return fn();
+  };
+  gtQueue = gtQueue.then(run, run);
+  return gtQueue;
+}
+
+async function gtFetch(path, { ttl = 300_000 } = {}) {
+  const cacheKey = `gt:${path}`;
+  const cached = cacheGet(cacheKey);
+  if (cached) {
+    const at = store.get('cache', {})[cacheKey]?.at || Date.now();
+    return { data: cached, stale: false, fromCache: true, fetchedAt: at, endpoint: `https://api.geckoterminal.com/api/v2${path}` };
+  }
+  let lastErr = null;
+  for (let attempt = 0; attempt <= 1; attempt++) {
+    try {
+      const res = await gtPaced(() => fetchWithTimeout(`https://api.geckoterminal.com/api/v2${path}`, { headers: { accept: 'application/json' } }));
+      if (res.status === 429) { lastErr = new Error('GeckoTerminal keyless rate limit (429)'); await new Promise(r => setTimeout(r, 5000)); continue; }
+      if (!res.ok) throw new Error(`GeckoTerminal HTTP ${res.status}`);
+      const data = await res.json();
+      cacheSet(cacheKey, data, ttl);
+      return { data, stale: false, fromCache: false, fetchedAt: Date.now(), endpoint: `https://api.geckoterminal.com/api/v2${path}` };
+    } catch (err) { lastErr = err; break; }
+  }
+  const persisted = store.get('cache', {})[cacheKey];
+  if (persisted) return { data: persisted.data, stale: true, fromCache: true, fetchedAt: persisted.at || Date.now(), endpoint: `https://api.geckoterminal.com/api/v2${path}` };
+  throw lastErr || new Error('GeckoTerminal request failed');
+}
+
+export const gt = {
+  // Actual pool reserves (reserve_in_usd) with no API key.
+  tokenPools: (mint) => gtFetch(`/networks/solana/tokens/${mint}/pools?page=1`, { ttl: 300_000 }),
 };
 
 // ---- Solana JSON-RPC ----

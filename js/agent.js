@@ -5,8 +5,8 @@
 // Decision: weighted factor scores → 0–100 score + verdict + reasons.
 // Every step emits a trace event so the UI can show the agent's tool calls.
 
-import { cg, solana } from './api.js?v=20261214b';
-import { config } from './config.js?v=20261214b';
+import { cg, gt, solana } from './api.js?v=20261214c';
+import { config } from './config.js?v=20261214c';
 
 export const BASE58_RE = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
 
@@ -32,7 +32,7 @@ async function investigate(mint, { coinId = null, onTrace = () => {} } = {}) {
   // Create all steps upfront so the trace order is stable while groups run in parallel.
   const sMarket = mkStep('market', 'Fetching live market data (CoinGecko)');
   const sMint = mkStep('mint', 'Inspecting mint account on Solana (authority & supply)');
-  const sLiq = mkStep('liquidity', config.isPro ? 'Reading DEX pools (CoinGecko on-chain API)' : 'Estimating liquidity from DEX tickers');
+  const sLiq = mkStep('liquidity', config.isPro ? 'Reading DEX pools (CoinGecko on-chain API)' : 'Reading actual pool reserves (GeckoTerminal keyless API, no key)');
   const sHolders = mkStep('holders', 'Analyzing holder concentration');
   const sActivity = mkStep('activity', 'Checking recent on-chain activity');
   const sChart = mkStep('chart', 'Loading 7-day price history');
@@ -153,32 +153,40 @@ async function investigate(mint, { coinId = null, onTrace = () => {} } = {}) {
 
   async function liquidityStep() {
     result.liquidityUsd = null;
-    if (config.isPro) {
-      try {
-        const { data, fetchedAt, endpoint } = await cg.tokenPools(mint);
-        result.poolsFetchedAt = fetchedAt; result.poolsEndpoint = endpoint;
-        const pools = data?.data || [];
-        result.pools = pools.slice(0, 8).map(p => ({
-          name: p.attributes?.name,
-          dex: p.relationships?.dex?.data?.id,
-          reserveUsd: Number(p.attributes?.reserve_in_usd || 0),
-          volume24h: Number(p.attributes?.volume_usd?.h24 || 0),
-          txns24h: (p.attributes?.transactions?.h24?.buys || 0) + (p.attributes?.transactions?.h24?.sells || 0),
-        }));
-        result.liquidityUsd = result.pools.reduce((sum, p) => sum + p.reserveUsd, 0);
-        result.sources.liquidity = 'CoinGecko on-chain pools';
-        cite('Liquidity (pool reserves)', `$${Math.round(result.liquidityUsd).toLocaleString()} across ${result.pools.length} pools`, 'CoinGecko on-chain pools', endpoint, fetchedAt, `https://www.geckoterminal.com/solana/tokens/${mint}`);
-        done(sLiq, `${result.pools.length} pools · total reserve $${Math.round(result.liquidityUsd).toLocaleString()}`);
-        return;
-      } catch (err) {
-        done(sLiq, `Pool read failed (${err.message}); falling back to ticker estimate`, true);
-      }
+    // Actual pool reserves in BOTH modes: Analyst key -> CoinGecko on-chain
+    // API; no key -> GeckoTerminal keyless public API (same reserve_in_usd
+    // field, verified live 14 Dec 2026). The DEX-volume estimate below is
+    // only a labelled fallback when the reserve read fails or is rate-paced.
+    const applyPools = ({ data, fetchedAt, endpoint, stale }, sourceLabel, kind) => {
+      result.poolsFetchedAt = fetchedAt; result.poolsEndpoint = endpoint;
+      const pools = data?.data || [];
+      result.pools = pools.map(p => ({
+        name: p.attributes?.name,
+        dex: p.relationships?.dex?.data?.id,
+        reserveUsd: Number(p.attributes?.reserve_in_usd || 0),
+        volume24h: Number(p.attributes?.volume_usd?.h24 || 0),
+        txns24h: (p.attributes?.transactions?.h24?.buys || 0) + (p.attributes?.transactions?.h24?.sells || 0),
+      }));
+      result.liquidityUsd = result.pools.reduce((sum, p) => sum + p.reserveUsd, 0);
+      result.liquidityEstimated = false;
+      result.liquidityKind = kind;
+      result.sources.liquidity = sourceLabel + (stale ? ' (cached)' : '');
+      cite('Liquidity (actual pool reserves)', `$${Math.round(result.liquidityUsd).toLocaleString()} summed reserve_in_usd across ${result.pools.length} pools returned`, result.sources.liquidity, endpoint, fetchedAt, `https://www.geckoterminal.com/solana/tokens/${mint}`);
+      done(sLiq, `${result.pools.length} pools · actual reserves $${Math.round(result.liquidityUsd).toLocaleString()} (${kind === 'keyless' ? 'GeckoTerminal keyless, no key' : 'Analyst on-chain'})`);
+    };
+    try {
+      if (config.isPro) applyPools(await cg.tokenPools(mint), 'CoinGecko on-chain pools', 'analyst');
+      else applyPools(await gt.tokenPools(mint), 'GeckoTerminal keyless API (CoinGecko on-chain DEX data, no key)', 'keyless');
+      return;
+    } catch (err) {
+      done(sLiq, `Actual-reserve read unavailable (${err.message}); falling back to labelled DEX-volume estimate`, true);
     }
     result.liquidityUsd = result.dex?.volume || 0;
     result.liquidityEstimated = true;
-    result.sources.liquidity = 'Estimated from CoinGecko DEX ticker volume';
-    cite('Liquidity (estimated)', `DEX 24h volume $${Math.round(result.liquidityUsd).toLocaleString()}`, 'CoinGecko tickers (estimate, no Analyst key)', result.marketEndpoint || '/coins/solana/contract/{mint}', result.marketFetchedAt);
-    done(sLiq, `DEX 24h volume $${Math.round(result.liquidityUsd).toLocaleString()} across ${result.dex?.pairs || 0} pairs (add an Analyst key for actual pool reserves)`);
+    result.liquidityKind = 'estimated';
+    result.sources.liquidity = 'Estimated from CoinGecko DEX ticker volume (reserve read unavailable this run)';
+    cite('Liquidity (estimated fallback)', `DEX 24h volume $${Math.round(result.liquidityUsd).toLocaleString()}`, 'CoinGecko tickers (estimate — reserve endpoint unavailable/rate-paced this run)', result.marketEndpoint || '/coins/solana/contract/{mint}', result.marketFetchedAt);
+    done(sLiq, `DEX 24h volume $${Math.round(result.liquidityUsd).toLocaleString()} across ${result.dex?.pairs || 0} pairs (labelled estimate; actual reserves normally read keyless via GeckoTerminal)`);
   }
 
   async function holdersStep() {
@@ -388,14 +396,14 @@ export function scoreInvestigation(r) {
     const liq = r.liquidityUsd || 0;
     let score = logScore(liq, 5_000, 2_000_000);
     if (r.liquidityEstimated) score = Math.min(score, 70); // volume proxy is weaker evidence
-    const pairs = r.dex?.pairs || (r.pools?.length || 0);
+    const pairs = Math.max(r.dex?.pairs || 0, r.pools?.length || 0);
     if (pairs >= 5) score = clamp(score + 8);
     if (pairs === 0) score = Math.min(score, 10);
     factors.push({
       id: 'liquidity', label: 'Liquidity depth', weight: 25, score: Math.round(score),
       note: r.liquidityEstimated
-        ? `Estimated from DEX 24h volume ($${Math.round(liq).toLocaleString()}) across ${pairs} pairs. Add an Analyst key for actual pool reserves.`
-        : `Total pool reserves $${Math.round(liq).toLocaleString()} across ${pairs} pools.`,
+        ? `Estimated from DEX 24h volume ($${Math.round(liq).toLocaleString()}) across ${pairs} pairs — labelled fallback; actual reserves are normally read keyless via GeckoTerminal.`
+        : `Actual pool reserves $${Math.round(liq).toLocaleString()} (summed reserve_in_usd, ${r.liquidityKind === 'keyless' ? 'GeckoTerminal keyless API, no key' : 'CoinGecko on-chain API'}) across ${r.pools?.length || pairs} pools returned.`,
       source: r.sources.liquidity || 'CoinGecko',
     });
   }
@@ -479,8 +487,9 @@ export function scoreInvestigation(r) {
   let score = rawScore;
   let hardBlock = null;
   const hbLiq = r.liquidityUsd || 0;
-  const hbPairs = r.dex?.pairs || (r.pools?.length || 0);
-  // Actual pool reserves (Analyst mode) and the public-mode DEX-volume
+  const hbPairs = Math.max(r.dex?.pairs || 0, r.pools?.length || 0);
+  // Actual pool reserves (Analyst on-chain, or GeckoTerminal keyless in
+  // public mode) and the fallback DEX-volume
   // estimate are different kinds of evidence and are never treated as
   // equivalent here:
   //  - actual reserves: <$25k caps at Caution (49), <$5k at Avoid (34);
@@ -496,10 +505,10 @@ export function scoreInvestigation(r) {
     } else if (!r.liquidityEstimated && r.liquidityUsd != null && hbLiq < 25_000) {
       const cap = hbLiq < 5_000 ? 34 : 49;
       hardBlock = { cap, rawScore, basis: 'actual-reserves', liquidityEstimated: false,
-        reason: `Hard block: mint and freeze authority are both live with only $${Math.round(hbLiq).toLocaleString()} in actual pool reserves (Analyst on-chain data) — score capped at ${cap} (${cap === 34 ? 'Avoid' : 'Caution'}) regardless of other factors. Supply can be inflated and accounts frozen on a market too thin to exit.` };
+        reason: `Hard block: mint and freeze authority are both live with only $${Math.round(hbLiq).toLocaleString()} in actual pool reserves (${r.liquidityKind === 'keyless' ? 'GeckoTerminal keyless data' : 'CoinGecko on-chain data'}) — score capped at ${cap} (${cap === 34 ? 'Avoid' : 'Caution'}) regardless of other factors. Supply can be inflated and accounts frozen on a market too thin to exit.` };
     } else if (r.liquidityEstimated && hbLiq < 5_000) {
       hardBlock = { cap: 49, rawScore, basis: 'estimated-volume', liquidityEstimated: true,
-        reason: `Hard block (estimated-evidence rule): mint and freeze authority are both live and estimated DEX 24h volume is only $${Math.round(hbLiq).toLocaleString()} — score capped at 49 (Caution) regardless of other factors. This volume figure is an estimate, not measured pool reserves; add an Analyst key to verify actual reserves. Supply can be inflated and accounts frozen, and exit liquidity is unproven.` };
+        reason: `Hard block (estimated-evidence rule): mint and freeze authority are both live and estimated DEX 24h volume is only $${Math.round(hbLiq).toLocaleString()} — score capped at 49 (Caution) regardless of other factors. This volume figure is an estimate, not measured pool reserves; actual reserves are normally read keyless via GeckoTerminal and were unavailable this run. Supply can be inflated and accounts frozen, and exit liquidity is unproven.` };
     }
     if (hardBlock) score = Math.min(score, hardBlock.cap);
   }
@@ -532,7 +541,7 @@ export function scoreInvestigation(r) {
   for (const f of [...factors].sort((a, b) => a.score - b.score).slice(0, 3)) if (f.score < 45) reasons.push(`⚠️ ${f.label}: ${f.note}`);
   if (!r.holders) reasons.push('ℹ️ Observed holder concentration was unavailable this run and was excluded from the score. Add a CoinGecko Analyst key in Settings for holder analytics.');
   if (r.mintAuthority === undefined && r.freezeAuthority === undefined) reasons.push('ℹ️ Mint/freeze authority could not be read this run, so the authority factor was excluded and the remaining factors re-weighted — never scored as neutral. Verify the mint account on Solscan.');
-  if (r.liquidityEstimated) reasons.push('ℹ️ Liquidity is estimated from DEX volume. With an Analyst key the agent reads actual pool reserves.');
+  if (r.liquidityEstimated) reasons.push('ℹ️ Liquidity is a labelled DEX-volume estimate this run because the actual-reserve read (GeckoTerminal keyless API) was unavailable or rate-paced; it is never presented as measured reserves.');
 
   const action = verdict === 'No evidence'
     ? 'Agent action: none. No evidence could be fetched this run, so no grade is published. Retry when the data sources recover.'
@@ -584,7 +593,7 @@ export function buildBriefJson(r, scored) {
     })),
     coverage: scored.coverage,
     unavailableFactors: scored.coverage.missing,
-    liquidityBasis: r.liquidityEstimated ? 'estimated from DEX 24h volume (not measured pool reserves)' : (r.liquidityUsd != null ? 'actual pool reserves (Analyst on-chain data)' : 'unavailable'),
+    liquidityBasis: r.liquidityEstimated ? 'estimated from DEX 24h volume (not measured pool reserves; reserve read unavailable this run)' : (r.liquidityUsd != null ? `actual pool reserves (${r.liquidityKind === 'keyless' ? 'GeckoTerminal keyless API, no key' : 'CoinGecko on-chain API'})` : 'unavailable'),
     citations: (r.citations || []).map(c => ({
       label: c.label, value: c.value, source: c.source, endpoint: c.endpoint,
       fetchedAt: c.fetchedAt ? new Date(c.fetchedAt).toISOString() : null, link: c.link || null,
@@ -619,7 +628,7 @@ export function buildBriefMarkdown(r, scored, narrative = '') {
     `## Agent decision record`,
     ...buildDecisionRecord(r, scored).map((s, i) => `${i + 1}. **${s.title}:** ${s.text}`),
     ``,
-    `## Sources (every figure traceable)`,
+    `## Sources (figure-level provenance)`,
     ...(r.citations || []).map(c => `- **${c.label}:** ${c.value} — ${c.source} · \`${c.endpoint}\` · fetched ${new Date(c.fetchedAt).toUTCString()}${c.link ? ` · [verify](${c.link})` : ''}`),
     ``,
     `## Reasons`,

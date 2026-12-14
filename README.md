@@ -19,8 +19,8 @@ TailScout scans candidates on startup and on demand, automatically investigates 
 
 TailScout runs a **Research → Decide → Monitor → Act** loop in your browser:
 
-1. **Research** — Scans Solana's long tail (CoinGecko Solana-ecosystem markets, trending, and — with an Analyst key — on-chain trending pools plus **megafilter screening of brand-new pools** with explicit keep/flag/reject reasons). For any token it runs a multi-signal investigation: live market data, DEX liquidity, mint/freeze authority inspection, observed top-10 token-account concentration, recent on-chain activity, 7-day price history, **same-category peer benchmarking**, and a **"Why did it move?" movement-context panel** (Coin Insights + category move + pool activity, every claim cited, correlation reported as correlation). Every tool call is shown in an ordered **agent trace**, and every figure links to the endpoint and fetch time behind it.
-2. **Decide** — A transparent weighted scoring engine grades each token 0–100 across six factors (liquidity depth, market health, observed holder concentration, mint authority, momentum sanity, on-chain activity). Missing data is excluded and re-weighted — and the brief says so, next to an **evidence-coverage indicator** (e.g. 6/6 factors) so thin evidence never hides behind a high score. Each investigation ends with an **agent decision record** (candidate → screening → evidence evaluation → disposition). The verdict (Strong / Watch / Caution / Avoid) always ships with plain-English reasons.
+1. **Research** — Scans Solana's long tail (CoinGecko Solana-ecosystem markets, trending, and — with an Analyst key — on-chain trending pools plus **megafilter screening of brand-new pools** with explicit keep/flag/reject reasons). For any token it runs a multi-signal investigation: live market data, DEX liquidity, mint/freeze authority inspection, observed top-10 token-account concentration, recent on-chain activity, 7-day price history, **same-category peer benchmarking**, and a **"Why did it move?" movement-context panel** (Coin Insights + category move + pool activity, every claim cited, correlation reported as correlation). Every tool call is shown in an ordered **agent trace**, and the figures carry endpoint and fetch-time provenance.
+2. **Decide** — A transparent weighted scoring engine grades each token 0–100 across six factors (liquidity depth, market health, observed holder concentration, mint authority, momentum sanity, on-chain activity). Missing data is excluded and re-weighted — and the brief says so, next to an **evidence-coverage indicator** (e.g. 5/6 factors) so thin evidence never hides behind a high score. Each investigation ends with an **agent decision record** (candidate → screening → evidence evaluation → disposition). The verdict (Strong / Watch / Caution / Avoid) always ships with plain-English reasons.
 3. **Monitor** — While the tab stays open, watched tokens are re-priced on a configurable interval. Patrol itself only detects price changes; on material change (≥15% move between patrols, ≥40% 24h drop) it **queues a full re-investigation automatically**, updates the score, and alerts with before/after evidence (previous value, current value, timestamps, source). The −40% drop alert fires once on transition and stays suppressed until recovery above −35% (6-hour cooldown) — no alert spam. Patrol stops when the tab closes.
 4. **Act** — Exports a Markdown research brief, deep-links to Jupiter for a non-custodial swap, and analyzes any Solana wallet read-only (concentration, illiquidity and volatility flags) to personalize decisions.
 
@@ -49,13 +49,14 @@ CoinGecko is the agent's primary market-data brain. Every data surface in the UI
 | Token search | `GET /search` |
 | Wallet pricing | `GET /simple/token_price/solana` |
 | **With Analyst/Pro key:** trending pools feed | `GET /onchain/networks/solana/trending_pools` |
-| **With Analyst/Pro key:** actual pool reserves | `GET /onchain/networks/solana/tokens/{mint}/pools` |
+| Actual pool reserves, **no key** (public mode) | GeckoTerminal keyless API: `GET https://api.geckoterminal.com/api/v2/networks/solana/tokens/{mint}/pools` (`reserve_in_usd`) |
+| **With Analyst/Pro key:** actual pool reserves (higher limits) | `GET /onchain/networks/solana/tokens/{mint}/pools` |
 | **With Analyst/Pro key:** holder analytics (observed top-10 concentration, holder count) + GT score | `GET /onchain/networks/solana/tokens/{mint}/info` |
 | **With Analyst/Pro key:** new-pool screening (megafilter) | `GET /onchain/pools/megafilter?networks=solana&sort=pool_created_at_desc&pool_created_hour_max=48&reserve_in_usd_min=1000` |
 | **With Analyst/Pro key:** AI Coin Insights (movement context) | `GET /insights?coin_id={id}` |
 | Same-category peer benchmark | `GET /coins/categories/list` + `GET /coins/markets?category={id}` |
 
-Every figure in the investigation and the exported brief carries its provenance: source, endpoint, fetched-at time, and a verify link (CoinGecko / GeckoTerminal / Solscan) where one exists.
+Figures in the investigation and the exported brief carry provenance: source, endpoint, fetched-at time, and a verify link (CoinGecko / GeckoTerminal / Solscan) where one exists. Public-mode liquidity is **actual measured pool reserves** read through CoinGecko's GeckoTerminal keyless public API (no key; docs: shared IP pool ~5 calls/min dynamic, so TailScout serialises with 12s pacing, caches 5 minutes, and only falls back to a clearly labelled DEX-volume estimate if that read fails or is rate-paced — an estimate is never presented as measured reserves, and estimated evidence is capped in scoring).
 
 ## How Solana is used
 
@@ -69,7 +70,7 @@ Solana provides the on-chain ground truth the market data can't:
 
 ### API modes & key safety
 
-- **Public mode (default):** works with no key. A serial request queue, TTL cache and 429 backoff keep the public tier usable; a recorded snapshot is shown (clearly labeled) only if the API is unreachable.
+- **Public mode (default):** works with no key, including actual pool reserves via the GeckoTerminal keyless API. Serial request queues, TTL caches and 429 backoff keep the public tiers usable; a recorded snapshot is shown (clearly labeled) only until live data lands or if the API is unreachable.
 - **Bring your own key:** paste a CoinGecko Demo or Analyst/Pro key in Settings. It is stored only in your browser's local storage and sent only to CoinGecko. **No API key is committed to this repository** (see `.env.example`).
 - **Optional Gemini key (BYOK):** paste a free Gemini API key in Settings to unlock AI-written verdict narratives. Stored only in local storage, sent only to Google (`generativelanguage.googleapis.com`). The score never depends on it.
 
@@ -117,7 +118,7 @@ js/snapshot.js      Recorded real API response used only as a labeled offline fa
 
 | Factor | Weight | Signal |
 |---|---|---|
-| Liquidity depth | 25 | Pool reserves (pro) or DEX volume estimate (public), pair count |
+| Liquidity depth | 25 | Actual pool reserves (GeckoTerminal keyless in public mode; CoinGecko on-chain with Analyst key); labelled DEX-volume estimate only as fallback, pair count |
 | Market health | 20 | Market-cap size, FDV/market-cap discipline, 24h turnover |
 | Observed holder concentration | 20 | Observed top-10 token-account share (on-chain info or largest accounts; accounts include pools/programs) |
 | Mint authority | 15 | Mint/freeze authority revoked = safe; active = heavy penalty |
@@ -126,11 +127,11 @@ js/snapshot.js      Recorded real API response used only as a labeled offline fa
 
 Verdicts: **Strong** ≥75 · **Watch** 55–74 · **Caution** 35–54 · **Avoid** <35.
 
-**Hard-block gate:** live mint + freeze authority on a thin market caps the score regardless of other factors. Actual pool reserves (Analyst data) under $25k cap at Caution (49) and under $5k at Avoid (34). Public mode has no measured reserves, so a separate, clearly labelled estimated-evidence rule applies: estimated DEX 24h volume under $5k caps at Caution (49) — an estimate is never presented as measured reserves, and estimates never trigger the Avoid cap. No observed DEX pairs also caps at Caution.
+**Hard-block gate:** live mint + freeze authority on a thin market caps the score regardless of other factors. Actual pool reserves — measured keyless via GeckoTerminal in public mode, or via the Analyst on-chain API with a key — under $25k cap at Caution (49) and under $5k at Avoid (34). Only when the reserve read is unavailable does a separate, clearly labelled estimated-evidence rule apply: estimated DEX 24h volume under $5k caps at Caution (49) — an estimate is never presented as measured reserves, and estimates never trigger the Avoid cap. No observed DEX pairs also caps at Caution.
 
 **Missing data:** any factor whose evidence cannot be read — including mint/freeze authority — is excluded, the remaining weights are re-balanced, and evidence coverage drops below 6/6. Unavailable evidence is never scored as a neutral value.
 
-**Analyst-mode example:** TailScout does not ship a recorded Analyst-mode investigation, because capturing one requires a real Analyst key and keys are never committed to this repository. The public demo's recorded snapshot is labelled with its capture date, and Analyst features are described as unlockable with your own key rather than shown with fabricated data.
+**No key needed for the heavy factor:** liquidity (weight 25) and the hard-block gate use actual `reserve_in_usd` pool reserves in public mode via the GeckoTerminal keyless API — judges see measured reserves without pasting anything. Analyst-only extras (megafilter, holder analytics, AI Coin Insights) are described as unlockable with your own key rather than shown with fabricated data; no recorded Analyst example is shipped because capturing one requires a real key and keys are never committed.
 
 The score is fully deterministic: identical inputs always produce the identical grade. The optional Gemini narrative (BYOK) only rephrases the explanation of a finished score — it cannot raise, lower, or override it.
 
@@ -138,8 +139,8 @@ The score is fully deterministic: identical inputs always produce the identical 
 
 - Event: [Long Tail: a CoinGecko API Hackathon on Solana](https://superteam.fun/earn/hackathon/long-tail) (Superteam Earn)
 - Track: AI Agents
-- Builder: [@zdantea](https://github.com/zdantea) (solo)
-- **Built during the 1–15 Dec 2026 build window** (initial build 2 Dec; strengthening pass 10–12 Dec: megafilter new-pool scout, per-figure provenance, peer benchmarking, Coin Insights movement context, evidence coverage, agent decision record, patrol-triggered auto re-investigation).
+- Builder: [@zdantea](https://github.com/zdantea) (solo) · X: [@onegoerli](https://x.com/onegoerli)
+- **Built during the 1–15 Dec 2026 build window** (initial build 2 Dec; strengthening pass 10–12 Dec: megafilter new-pool scout, per-figure provenance, peer benchmarking, Coin Insights movement context, evidence coverage, agent decision record, patrol-triggered auto re-investigation; 14 Dec: keyless actual pool reserves via GeckoTerminal, hard-block gate, JSON export).
 
 ## License
 

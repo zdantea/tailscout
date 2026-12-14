@@ -159,7 +159,7 @@ export function renderCitations(citations) {
   const el = $('#citationsBox');
   if (!el) return;
   if (!citations?.length) { el.innerHTML = ''; return; }
-  el.innerHTML = `<h5 class="trace-title">Sources <span class="panel-sub">— every figure traceable to the data behind it</span></h5>
+  el.innerHTML = `<h5 class="trace-title">Sources <span class="panel-sub">— figure-level provenance</span></h5>
     <ul class="citation-list">${citations.map(c => `<li><strong>${escapeHtml(c.label)}:</strong> ${escapeHtml(c.value)} <span class="muted">[${escapeHtml(c.source)} · ${escapeHtml(c.endpoint)} · fetched ${new Date(c.fetchedAt).toLocaleTimeString()}]</span>${c.link ? ` <a class="cite-link" href="${escapeHtml(c.link)}" target="_blank" rel="noopener">verify ↗</a>` : ''}</li>`).join('')}</ul>`;
 }
 
