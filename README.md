@@ -1,6 +1,6 @@
-# TailScout — Autonomous Long-Tail Token Research Agent for Solana
+# TailScout — The Auditable Research Agent for Solana's Long Tail
 
-**TailScout** is an autonomous AI agent that researches, monitors, scores and acts on long-tail Solana tokens using live **CoinGecko API** data plus Solana on-chain context. It was built for the CoinGecko × Superteam **“Long Tail”** hackathon (AI Agents track).
+**TailScout** is an auditable research agent that scans, investigates, scores and monitors long-tail Solana tokens — every figure traceable to its endpoint and fetch time, missing data disclosed, never guessed using live **CoinGecko API** data plus Solana on-chain context. It was built for the CoinGecko × Superteam **“Long Tail”** hackathon (AI Agents track).
 
 > **Live demo:** https://zdantea.github.io/tailscout/ · **Demo video:** https://youtu.be/DqnhzM2GETg (backup MP4: https://github.com/zdantea/tailscout/releases/download/v1.0/tailscout-demo.mp4)
 > **Data by CoinGecko API** · Solana data via public RPC · Research tool only — not financial advice.

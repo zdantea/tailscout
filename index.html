@@ -3,8 +3,8 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>TailScout — Autonomous Long-Tail Token Research Agent for Solana</title>
-<meta name="description" content="TailScout is an autonomous AI agent that researches, monitors, scores and acts on long-tail Solana tokens using live CoinGecko API data and Solana on-chain context.">
+<title>TailScout — The Auditable Research Agent for Solana's Long Tail</title>
+<meta name="description" content="TailScout scans Solana's long tail with live CoinGecko data, investigates every candidate on-chain, and grades it 0–100 with a per-factor breakdown you can audit. No login, no key.">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><circle cx='50' cy='50' r='42' fill='%238b5cf6'/><circle cx='50' cy='50' r='18' fill='%2314f195'/></svg>">
 <link rel="stylesheet" href="css/styles.css">
 </head>
@@ -14,7 +14,7 @@
     <div class="logo" aria-hidden="true"><span class="logo-core"></span></div>
     <div>
       <h1>TailScout</h1>
-      <p class="tagline">Autonomous long-tail token research agent · Solana</p>
+      <p class="tagline">The auditable research agent for Solana's long tail</p>
     </div>
   </div>
   <div class="topbar-actions">
@@ -40,10 +40,10 @@
     <p class="hero-note">No login needed. Wallet connect is read-only and optional. The agent auto-investigates its top scout pick on load — watch it work below. <span class="attrib">Data by CoinGecko API</span></p>
   </div>
   <div class="hero-stats" id="heroStats">
-    <div class="stat"><span class="stat-num loading" id="statScanned">…</span><span class="stat-label">tokens scanned</span></div>
-    <div class="stat"><span class="stat-num loading" id="statInvestigated">…</span><span class="stat-label">investigations</span></div>
-    <div class="stat"><span class="stat-num loading" id="statAlerts">…</span><span class="stat-label">alerts fired</span></div>
-    <div class="stat"><span class="stat-num loading" id="statPatrols">…</span><span class="stat-label">patrol cycles</span></div>
+    <div class="stat"><span class="stat-num" id="statScanned">0</span><span class="stat-label">tokens scanned</span></div>
+    <div class="stat"><span class="stat-num" id="statInvestigated">0</span><span class="stat-label">investigations</span></div>
+    <div class="stat"><span class="stat-num" id="statAlerts">0</span><span class="stat-label">alerts fired</span></div>
+    <div class="stat"><span class="stat-num" id="statPatrols">0</span><span class="stat-label">patrol cycles</span></div>
   </div>
 </section>
 
@@ -52,7 +52,7 @@
   <section class="panel" id="scoutPanel" aria-label="Scout feed">
     <div class="panel-head">
       <h3>🔭 Scout feed</h3>
-      <span class="panel-sub" id="scoutUpdated">agent starting…</span>
+      <span class="panel-sub" id="scoutUpdated">Recorded snapshot — live scan in progress</span>
     </div>
     <div class="search-row">
       <input id="searchInput" type="text" placeholder="Paste a Solana mint address or search a token…" autocomplete="off" spellcheck="false">
@@ -77,8 +77,9 @@
     </div>
     <div id="investigationEmpty" class="empty-state">
       <div class="empty-art" aria-hidden="true">◎</div>
-      <p><strong>The agent is warming up…</strong></p>
-      <p>It auto-investigates its top scout pick as soon as the first live scan lands. Or paste a Solana mint address above: the agent will fetch live market data, inspect the mint on-chain, check holder concentration and recent activity, then publish a scored brief with its reasoning.</p>
+      <p><strong>Recorded snapshot — live scan in progress.</strong></p>
+      <div id="snapshotExample"></div>
+      <p>The agent auto-investigates its top live scout pick as soon as the first scan lands, replacing this snapshot. Or paste a Solana mint address above: the agent will fetch live market data, inspect the mint on-chain, check holder concentration and recent activity, then publish a scored brief with its reasoning.</p>
     </div>
     <div id="investigationBody" hidden>
       <div class="token-hero">
@@ -116,6 +117,7 @@
       <div class="action-row">
         <button class="btn btn-primary" id="watchBtn" type="button">＋ Watch this token</button>
         <button class="btn btn-ghost" id="exportBtn" type="button">Export brief (.md)</button>
+        <button class="btn btn-ghost" id="exportJsonBtn" type="button">Export JSON</button>
         <a class="btn btn-ghost" id="jupiterLink" href="#" target="_blank" rel="noopener">Swap on Jupiter ↗</a>
         <a class="btn btn-ghost" id="solscanLink" href="#" target="_blank" rel="noopener">Solscan ↗</a>
       </div>
@@ -179,7 +181,7 @@
     </div>
     <div class="think-card">
       <h4>2 · Decide</h4>
-      <p>A <strong>deterministic weighted engine</strong> grades each token 0–100: liquidity depth (25), market health (20), holder distribution (20), mint authority (15), momentum sanity (10), on-chain activity (10). If a data source is unavailable, that factor is <strong>excluded and re-weighted — and the brief says so</strong>, next to an <strong>evidence-coverage</strong> indicator (e.g. 6/6 factors) so a high score on thin evidence never looks as trustworthy as the same score on full evidence. Each investigation ends with an <strong>agent decision record</strong>: candidate → screening → evidence evaluation → disposition. No score is ever guessed, and no language model computes or alters the score.</p>
+      <p>A <strong>deterministic weighted engine</strong> grades each token 0–100: liquidity depth (25), market health (20), holder distribution (20), mint authority (15), momentum sanity (10), on-chain activity (10). If a data source is unavailable, that factor is <strong>excluded and re-weighted — and the brief says so</strong>, next to an <strong>evidence-coverage</strong> indicator (e.g. 6/6 factors) so a high score on thin evidence never looks as trustworthy as the same score on full evidence. A <strong>hard-block gate</strong> caps any token with live mint + freeze authority on a thin market (&lt;$25k liquidity) at Caution, and under $5k at Avoid — no other factor can outvote it. Each investigation ends with an <strong>agent decision record</strong>: candidate → screening → evidence evaluation → disposition. No score is ever guessed, and no language model computes or alters the score.</p>
     </div>
     <div class="think-card">
       <h4>3 · Monitor</h4>
@@ -187,7 +189,7 @@
     </div>
     <div class="think-card">
       <h4>4 · Act &amp; explain</h4>
-      <p>The agent exports Markdown research briefs, deep-links to Jupiter, and analyzes wallets read-only. The verdict explanation is written by a built-in deterministic summary — or, if you add your own free <strong>Gemini API key</strong> in Settings (BYOK, stored only in your browser), Gemini rewrites it in natural language from the same facts. The AI narrative <strong>explains</strong> the score; it never changes it. Without a key, everything still works.</p>
+      <p>The agent exports Markdown research briefs and machine-readable JSON (score, factors, citations — for other agents and tools), deep-links to Jupiter, and analyzes wallets read-only. The verdict explanation is written by a built-in deterministic summary — or, if you add your own free <strong>Gemini API key</strong> in Settings (BYOK, stored only in your browser), Gemini rewrites it in natural language from the same facts. The AI narrative <strong>explains</strong> the score; it never changes it. Without a key, everything still works.</p>
     </div>
   </div>
   <p class="panel-foot">Zero-friction by design: no login, no mandatory wallet, works on CoinGecko's public API out of the box. <span class="attrib">Data by CoinGecko API</span> · Solana RPC for on-chain context · Research only, not financial advice.</p>
@@ -255,6 +257,6 @@
 
 <div class="toast-wrap" id="toastWrap" aria-live="polite"></div>
 
-<script type="module" src="js/app.js?v=20261211a"></script>
+<script type="module" src="js/app.js?v=20261214a"></script>
 </body>
 </html>

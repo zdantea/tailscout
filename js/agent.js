@@ -5,8 +5,8 @@
 // Decision: weighted factor scores → 0–100 score + verdict + reasons.
 // Every step emits a trace event so the UI can show the agent's tool calls.
 
-import { cg, solana } from './api.js?v=20261211a';
-import { config } from './config.js?v=20261211a';
+import { cg, solana } from './api.js?v=20261214a';
+import { config } from './config.js?v=20261214a';
 
 export const BASE58_RE = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
 
@@ -468,7 +468,22 @@ export function scoreInvestigation(r) {
   }
 
   const totalWeight = factors.reduce((s, f) => s + f.weight, 0);
-  const score = Math.round(factors.reduce((s, f) => s + f.score * f.weight, 0) / totalWeight);
+  const rawScore = Math.round(factors.reduce((s, f) => s + f.score * f.weight, 0) / totalWeight);
+  // Hard-block gate: live mint + freeze authority on a thin market is a
+  // rug/freeze setup, not a mid-score token. Cap regardless of other
+  // factors; weights above are unchanged.
+  let score = rawScore;
+  let hardBlock = null;
+  const hbLiq = r.liquidityUsd || 0;
+  const hbPairs = r.dex?.pairs || (r.pools?.length || 0);
+  if (r.mintAuthority && r.freezeAuthority && (hbLiq < 25_000 || hbPairs === 0)) {
+    const cap = hbLiq < 5_000 ? 34 : 49;
+    hardBlock = {
+      cap, rawScore,
+      reason: `Hard block: mint and freeze authority are both live with ${hbPairs === 0 ? 'no DEX pairs' : `only $${Math.round(hbLiq).toLocaleString()} liquidity`} — score capped at ${cap} (${cap === 34 ? 'Avoid' : 'Caution'}) regardless of other factors. Supply can be inflated and accounts frozen on a market too thin to exit.`,
+    };
+    score = Math.min(score, cap);
+  }
   const verdict = score >= 75 ? 'Strong' : score >= 55 ? 'Watch' : score >= 35 ? 'Caution' : 'Avoid';
   // Evidence coverage: a high score on thin evidence must never look as
   // trustworthy as the same score on full evidence.
@@ -491,6 +506,7 @@ export function scoreInvestigation(r) {
   for (const f of factors) f.cite = cites[f.id] || null;
 
   const reasons = [];
+  if (hardBlock) reasons.push(`⛔ ${hardBlock.reason}`);
   const sorted = [...factors].sort((a, b) => b.score - a.score);
   for (const f of sorted.slice(0, 2)) if (f.score >= 65) reasons.push(`✅ ${f.label}: ${f.note}`);
   for (const f of [...factors].sort((a, b) => a.score - b.score).slice(0, 3)) if (f.score < 45) reasons.push(`⚠️ ${f.label}: ${f.note}`);
@@ -505,7 +521,7 @@ export function scoreInvestigation(r) {
         ? 'Agent action: no position. Keep on radar only if the weak factors improve.'
         : 'Agent action: avoid. Risk factors dominate; revisit only on material change.';
 
-  return { score, verdict, factors, reasons, action, coverage };
+  return { score, rawScore, hardBlock, verdict, factors, reasons, action, coverage };
 }
 
 // The agent's decision record: why it acted, what evidence it weighed, and
@@ -514,14 +530,44 @@ export function buildDecisionRecord(r, scored) {
   const steps = [];
   steps.push({ title: 'Candidate', text: `${r.name || 'Token'} (${r.symbol || ''}) selected for investigation; market data via ${r.sources.market || 'CoinGecko'}.` });
   const auth = scored.factors.find(f => f.id === 'authority');
-  steps.push({ title: 'Screening', text: auth ? `Authority check: ${auth.note}` : 'Authority check unavailable this run.' });
+  steps.push({ title: 'Screening', text: (auth ? `Authority check: ${auth.note}` : 'Authority check unavailable this run.') + (scored.hardBlock ? ` ${scored.hardBlock.reason}` : '') });
   const weak = scored.factors.filter(f => f.score < 45).map(f => f.label);
   const strong = scored.factors.filter(f => f.score >= 65).map(f => f.label);
   steps.push({ title: 'Evidence evaluation', text: `Strongest evidence: ${strong.join(', ') || 'none above threshold'}. Weakest: ${weak.join(', ') || 'none below threshold'}. Evidence coverage ${scored.coverage.available}/6 factors (${scored.coverage.label})${scored.coverage.missing.length ? `; missing: ${scored.coverage.missing.join(', ')} — excluded and re-weighted, never guessed` : ''}.` });
   if (r.peers) steps.push({ title: 'Benchmark', text: `Ranks #${r.peers.selfRank} of ${r.peers.of} by market cap among ${r.peers.category} peers (CoinGecko category markets). Peer sets are small (≤6) — context, not a statistical benchmark.` });
   if (r.movement) steps.push({ title: 'Movement context', text: `24h move ${r.movement.change24h >= 0 ? '+' : ''}${r.movement.change24h.toFixed(1)}% explained with ${r.movement.claims.length} cited context point(s); correlation is reported as correlation, not proven cause.` });
-  steps.push({ title: 'Disposition', text: `${scored.verdict} — ${scored.score}/100. ${scored.action}` });
+  steps.push({ title: 'Disposition', text: `${scored.verdict} — ${scored.score}/100${scored.hardBlock && scored.rawScore > scored.score ? ` (hard-block capped from ${scored.rawScore}/100)` : ''}. ${scored.action}` });
   return steps;
+}
+
+// Machine-readable brief for other agents/tools. Contains no API keys —
+// only this run's investigation facts, score, and provenance.
+export function buildBriefJson(r, scored) {
+  return {
+    token: r.name || null,
+    symbol: r.symbol || null,
+    mint: r.mint,
+    score: scored.score,
+    rawScore: scored.rawScore ?? scored.score,
+    verdict: scored.verdict,
+    hardBlock: scored.hardBlock || null,
+    action: scored.action,
+    reasons: scored.reasons,
+    factors: scored.factors.map(f => ({
+      id: f.id, label: f.label, weight: f.weight, score: f.score, note: f.note,
+      source: f.source, endpoint: f.cite?.endpoint || null,
+      fetchedAt: f.cite?.fetchedAt ? new Date(f.cite.fetchedAt).toISOString() : null,
+      link: f.cite?.link || null,
+    })),
+    coverage: scored.coverage,
+    citations: (r.citations || []).map(c => ({
+      label: c.label, value: c.value, source: c.source, endpoint: c.endpoint,
+      fetchedAt: c.fetchedAt ? new Date(c.fetchedAt).toISOString() : null, link: c.link || null,
+    })),
+    decisionRecord: buildDecisionRecord(r, scored),
+    investigatedAt: r.investigatedAt ? new Date(r.investigatedAt).toISOString() : null,
+    generator: 'TailScout · Data by CoinGecko API · Solana RPC · Not financial advice',
+  };
 }
 
 export function buildBriefMarkdown(r, scored, narrative = '') {
@@ -531,6 +577,7 @@ export function buildBriefMarkdown(r, scored, narrative = '') {
     ``,
     `**Mint:** \`${r.mint}\`  `,
     `**Score:** ${scored.score}/100 · **Verdict:** ${scored.verdict} · **Evidence coverage:** ${scored.coverage.available}/6 factors (${scored.coverage.label})  `,
+    ...(scored.hardBlock ? [`> ⛔ ${scored.hardBlock.reason}`, ``] : []),
     `**Investigated:** ${new Date(r.investigatedAt).toUTCString()}`,
     ``,
     `## Market snapshot (Data by CoinGecko API)`,

@@ -1,17 +1,17 @@
 // TailScout app bootstrap: scout scan, investigation flow, watchlist,
 // wallet analysis, settings, and the guided tour.
 
-import { cg, solana } from './api.js?v=20261211a';
-import { config, EXCLUDE_SYMBOLS } from './config.js?v=20261211a';
-import { investigate, scoreInvestigation, buildBriefMarkdown, buildDecisionRecord, BASE58_RE } from './agent.js?v=20261211a';
+import { cg, solana } from './api.js?v=20261214a';
+import { config, EXCLUDE_SYMBOLS } from './config.js?v=20261214a';
+import { investigate, scoreInvestigation, buildBriefMarkdown, buildBriefJson, buildDecisionRecord, BASE58_RE } from './agent.js?v=20261214a';
 import {
   bus, getWatchlist, addToWatch, removeFromWatch, updateWatchScore, getAlerts, getLog, log,
   getStats, bumpStat, patrolOnce, startPatrol, stopPatrol,
-} from './monitor.js?v=20261211a';
-import { analyzeWallet, connectWallet } from './wallet.js?v=20261211a';
-import { templateNarrative, geminiNarrative } from './narrative.js?v=20261211a';
-import { $, fmtUsd, fmtPrice, fmtPct, pctClass, shortAddr, timeAgo, verdictClass, toast, tokenRow, renderTrace, renderFactors, renderPeers, renderMovement, renderDecision, renderCitations, drawChart, escapeHtml } from './ui.js?v=20261211a';
-import { SNAPSHOT } from './snapshot.js?v=20261211a';
+} from './monitor.js?v=20261214a';
+import { analyzeWallet, connectWallet } from './wallet.js?v=20261214a';
+import { templateNarrative, geminiNarrative } from './narrative.js?v=20261214a';
+import { $, fmtUsd, fmtPrice, fmtPct, pctClass, shortAddr, timeAgo, verdictClass, toast, tokenRow, renderTrace, renderFactors, renderPeers, renderMovement, renderDecision, renderCitations, drawChart, escapeHtml } from './ui.js?v=20261214a';
+import { SNAPSHOT } from './snapshot.js?v=20261214a';
 
 const state = {
   scoutMode: 'scout',
@@ -164,8 +164,12 @@ async function runScout() {
   if (state.scoutMode === 'newpools') { await runNewPoolScout(); return; }
   $('#newPoolBrief').hidden = true;
   setAgentStatus('Agent scanning…', 'busy');
-  $('#scoutUpdated').textContent = 'scanning live markets…';
-  $('#scoutList').innerHTML = '<li class="skeleton"><span class="spinner"></span>Agent is scanning Solana markets…</li>';
+  if (state.scoutTokens.length) {
+    $('#scoutUpdated').textContent = 'Recorded snapshot — live scan in progress';
+  } else {
+    $('#scoutUpdated').textContent = 'scanning live markets…';
+    $('#scoutList').innerHTML = '<li class="skeleton"><span class="spinner"></span>Agent is scanning Solana markets…</li>';
+  }
   try {
     let tokens = [];
     let sourceNote = 'Solana ecosystem markets';
@@ -546,6 +550,17 @@ function wire() {
     log('act', `Exported research brief for ${state.current.result.symbol || state.current.result.name || 'token'}.`);
   });
 
+  $('#exportJsonBtn').addEventListener('click', () => {
+    if (!state.current) return;
+    const blob = new Blob([JSON.stringify(buildBriefJson(state.current.result, state.current.scored), null, 2)], { type: 'application/json' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `tailscout-brief-${(state.current.result.symbol || 'token').toLowerCase()}.json`;
+    a.click();
+    URL.revokeObjectURL(a.href);
+    log('act', `Exported JSON brief for ${state.current.result.symbol || state.current.result.name || 'token'} (machine-readable, no keys).`);
+  });
+
   $('#patrolNowBtn').addEventListener('click', async () => {
     if ('Notification' in window && Notification.permission === 'default') {
       try { await Notification.requestPermission(); } catch { /* banner still shows */ }
@@ -606,7 +621,7 @@ function wire() {
     runScout();
   });
   $('#clearCacheBtn').addEventListener('click', () => {
-    import('./config.js?v=20261211a').then(m => m.store.clearCache());
+    import('./config.js?v=20261214a').then(m => m.store.clearCache());
     toast('Cached data cleared.');
   });
 
@@ -646,20 +661,40 @@ function wire() {
   window.addEventListener('resize', () => { if (state.current) drawChart($('#priceChart'), state.current.result.chart || []); });
 }
 
+
+// First-load seed: render the recorded CoinGecko snapshot synchronously so
+// the first screen is real (labeled) content, not a loading spinner. The
+// live scan replaces it as soon as it lands; nothing here is scored.
+function renderSnapshotSeed() {
+  const coins = SNAPSHOT.markets.filter(c => !EXCLUDE_SYMBOLS.has((c.symbol || '').toLowerCase()) && (!c.market_cap || c.market_cap <= 500_000_000));
+  state.scoutTokens = [...coins].sort((a, b) => scoutScore(b) - scoutScore(a)).slice(0, 14).map(c => ({
+    coinId: c.id, name: c.name, symbol: c.symbol, image: c.image, price: c.current_price,
+    change24h: c.price_change_percentage_24h,
+    sub: `MCap ${fmtUsd(c.market_cap)} · Vol ${fmtUsd(c.total_volume)} · recorded snapshot`,
+  }));
+  renderScoutList();
+  const captured = new Date(SNAPSHOT.capturedAt).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
+  $('#scoutUpdated').textContent = 'Recorded snapshot — live scan in progress';
+  $('#scoutSource').textContent = `Recorded CoinGecko snapshot (${captured}) — replaced by live data on scan`;
+  const top = state.scoutTokens[0];
+  const box = $('#snapshotExample');
+  if (top && box) {
+    box.innerHTML = `<div class="verdict-box"><strong>Example candidate from the snapshot:</strong> ${escapeHtml(top.name)} (${escapeHtml((top.symbol || '').toUpperCase())}) · ${fmtPrice(top.price)} · 24h ${fmtPct(top.change24h)}<br><span class="muted">${escapeHtml(top.sub)}. Not scored yet — the live investigation of the top pick replaces this card with a full 0–100 breakdown, hard-block gate included.</span></div>`;
+  }
+}
+
 async function init() {
   renderApiBadge();
-  // Alive-from-second-one placeholders: pulsing stats + scanning skeleton
-  // instead of empty "—" cells while the first live scan runs.
-  document.querySelectorAll('.stat-num').forEach(el => { el.textContent = '…'; el.classList.add('loading'); });
-  $('#scoutUpdated').textContent = 'agent scanning live markets…';
-  $('#scoutList').innerHTML = '<li class="skeleton"><span class="spinner"></span>Agent is scanning Solana markets…</li>';
+  // Instant first screen: recorded snapshot (labeled) + real counters,
+  // replaced by live data when the first scan lands.
+  renderSnapshotSeed();
+  renderStats();
   renderWatchlist();
   renderAlerts();
   renderLog();
   wire();
   log('sys', 'TailScout agent online. Running first scout scan…');
   await runScout();
-  document.querySelectorAll('.stat-num').forEach(el => el.classList.remove('loading'));
   renderStats();
   if (getWatchlist().length) patrolOnce();
   startPatrol();

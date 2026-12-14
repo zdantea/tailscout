@@ -2,7 +2,7 @@
 // Includes a serial request queue, TTL cache (memory + localStorage),
 // and exponential backoff on HTTP 429 so the public tier stays usable.
 
-import { config, store, SOLANA_RPC_ENDPOINTS } from './config.js?v=20261211a';
+import { config, store, SOLANA_RPC_ENDPOINTS } from './config.js?v=20261214a';
 
 const memCache = new Map();
 
