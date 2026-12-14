@@ -1,17 +1,17 @@
 // TailScout app bootstrap: scout scan, investigation flow, watchlist,
 // wallet analysis, settings, and the guided tour.
 
-import { cg, solana } from './api.js?v=20261214a';
-import { config, EXCLUDE_SYMBOLS } from './config.js?v=20261214a';
-import { investigate, scoreInvestigation, buildBriefMarkdown, buildBriefJson, buildDecisionRecord, BASE58_RE } from './agent.js?v=20261214a';
+import { cg, solana } from './api.js?v=20261214b';
+import { config, EXCLUDE_SYMBOLS } from './config.js?v=20261214b';
+import { investigate, scoreInvestigation, buildBriefMarkdown, buildBriefJson, buildDecisionRecord, BASE58_RE } from './agent.js?v=20261214b';
 import {
   bus, getWatchlist, addToWatch, removeFromWatch, updateWatchScore, getAlerts, getLog, log,
   getStats, bumpStat, patrolOnce, startPatrol, stopPatrol,
-} from './monitor.js?v=20261214a';
-import { analyzeWallet, connectWallet } from './wallet.js?v=20261214a';
-import { templateNarrative, geminiNarrative } from './narrative.js?v=20261214a';
-import { $, fmtUsd, fmtPrice, fmtPct, pctClass, shortAddr, timeAgo, verdictClass, toast, tokenRow, renderTrace, renderFactors, renderPeers, renderMovement, renderDecision, renderCitations, drawChart, escapeHtml } from './ui.js?v=20261214a';
-import { SNAPSHOT } from './snapshot.js?v=20261214a';
+} from './monitor.js?v=20261214b';
+import { analyzeWallet, connectWallet } from './wallet.js?v=20261214b';
+import { templateNarrative, geminiNarrative } from './narrative.js?v=20261214b';
+import { $, fmtUsd, fmtPrice, fmtPct, pctClass, shortAddr, timeAgo, verdictClass, toast, tokenRow, renderTrace, renderFactors, renderPeers, renderMovement, renderDecision, renderCitations, drawChart, escapeHtml } from './ui.js?v=20261214b';
+import { SNAPSHOT } from './snapshot.js?v=20261214b';
 
 const state = {
   scoutMode: 'scout',
@@ -285,7 +285,16 @@ async function investigateToken(token) {
   } catch (err) {
     toast('Investigation failed: ' + err.message, 'bad');
     log('sys', 'Investigation failed: ' + err.message);
-    $('#investigationSub').textContent = 'investigation failed';
+    $('#investigationSub').textContent = 'investigation failed — no score published';
+    // Never leave a blank score panel: restore the labeled snapshot card and
+    // say plainly why no score was published (missing evidence is disclosed,
+    // never replaced with a guessed grade).
+    if (!state.current) {
+      $('#investigationBody').hidden = true;
+      $('#investigationEmpty').hidden = false;
+      const box = $('#snapshotExample');
+      if (box) box.innerHTML = `<div class="verdict-box caution"><strong>Live investigation unavailable right now:</strong> ${escapeHtml(err.message)}<br><span class="muted">No score was published — TailScout does not guess when evidence cannot be fetched. The scout list shows the recorded snapshot (labelled); click a token or run the scout scan to retry live data.</span></div>`;
+    }
     watchingStatus();
   } finally {
     state.investigating = false;
@@ -307,7 +316,7 @@ function renderInvestigation() {
   const chg = $('#tok24h'); chg.textContent = fmtPct(r.change24h); chg.className = 'pr-val ' + pctClass(r.change24h);
   $('#tokMcap').textContent = fmtUsd(r.marketCap);
   $('#tokVol').textContent = fmtUsd(r.volume24h);
-  $('#tokLiq').textContent = fmtUsd(r.liquidityUsd) + (r.liquidityEstimated ? ' (est.)' : '');
+  $('#tokLiq').textContent = r.marketUnavailable ? 'n/a' : fmtUsd(r.liquidityUsd) + (r.liquidityEstimated ? ' (est.)' : '');
   $('#scoreCoverage').textContent = `evidence ${scored.coverage.available}/6 · ${scored.coverage.label}`;
   $('#priceSource').innerHTML = `Figures above: <span class="muted">[${escapeHtml(r.sources.market || 'CoinGecko')} · ${escapeHtml(r.marketEndpoint || '/coins/solana/contract/{mint}')}${r.marketFetchedAt ? ' · fetched ' + new Date(r.marketFetchedAt).toLocaleTimeString() : ''}]</span>${r.coinId ? ` <a class="cite-link" href="https://www.coingecko.com/en/coins/${escapeHtml(r.coinId)}" target="_blank" rel="noopener">CoinGecko ↗</a>` : ''} <a class="cite-link" href="https://solscan.io/token/${escapeHtml(r.mint)}" target="_blank" rel="noopener">Solscan ↗</a> · <span class="attrib">Data by CoinGecko API</span>`;
   renderMovement(r.movement);
@@ -484,7 +493,7 @@ async function runTour() {
   }
   toast('Tour: analyzing a demo wallet…');
   await runWalletAnalysis('vines1vzrYbzLMRdu58ou5XTby4qAqVRLmqo36NKPTg');
-  toast('Tour complete — the agent keeps patrolling your watchlist.', 'good');
+  toast('Tour complete — patrol keeps watching while this tab stays open.', 'good');
   log('sys', 'Guided tour complete.');
 }
 
@@ -621,7 +630,7 @@ function wire() {
     runScout();
   });
   $('#clearCacheBtn').addEventListener('click', () => {
-    import('./config.js?v=20261214a').then(m => m.store.clearCache());
+    import('./config.js?v=20261214b').then(m => m.store.clearCache());
     toast('Cached data cleared.');
   });
 

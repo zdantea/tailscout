@@ -1,11 +1,11 @@
 # TailScout — The Auditable Research Agent for Solana's Long Tail
 
-**TailScout** is an auditable research agent that scans, investigates, scores and monitors long-tail Solana tokens — every figure traceable to its endpoint and fetch time, missing data disclosed, never guessed using live **CoinGecko API** data plus Solana on-chain context. It was built for the CoinGecko × Superteam **“Long Tail”** hackathon (AI Agents track).
+**TailScout** is a transparent Solana token due-diligence agent. It discovers candidates using live **CoinGecko API** market data, investigates on-chain evidence, and produces reproducible screening decisions with source-level provenance. Its scoring engine is deterministic, missing evidence is disclosed and excluded, and optional Gemini narration never changes the underlying score. The 0–100 grade is a screening score, not a probability that a token is safe. It was built for the CoinGecko × Superteam **“Long Tail”** hackathon (AI Agents track).
 
 > **Live demo:** https://zdantea.github.io/tailscout/ · **Demo video:** https://youtu.be/DqnhzM2GETg (backup MP4: https://github.com/zdantea/tailscout/releases/download/v1.0/tailscout-demo.mp4)
 > **Data by CoinGecko API** · Solana data via public RPC · Research tool only — not financial advice.
 
-TailScout is not a dashboard; it is an **autonomous observer**. It continuously patrols Solana's long tail, triggers its own investigations when liquidity, holder or price data deviates, and tells you — with every figure traceable to its source — when something deserves attention. Open the demo and it is already working: the first scout scan and investigation run with zero clicks.
+TailScout scans candidates on startup and on demand, automatically investigates its leading candidate (others on demand), and — while the browser tab stays open — patrols your watchlist for material price changes, queueing a full re-investigation by itself when one fires. Patrol stops when the tab closes; there is no 24/7 backend. Open the demo and the first scout scan and investigation run with zero clicks, seeded instantly by a clearly labelled recorded snapshot that live data replaces.
 
 ## Screenshots
 
@@ -17,11 +17,11 @@ TailScout is not a dashboard; it is an **autonomous observer**. It continuously 
 
 ## What the agent does
 
-TailScout runs a continuous **Research → Decide → Monitor → Act** loop:
+TailScout runs a **Research → Decide → Monitor → Act** loop in your browser:
 
-1. **Research** — Scans Solana's long tail (CoinGecko Solana-ecosystem markets, trending, and — with an Analyst key — on-chain trending pools plus **megafilter screening of brand-new pools** with explicit keep/flag/reject reasons). For any token it runs a full investigation: live market data, DEX liquidity, mint/freeze authority inspection, holder concentration, recent on-chain activity, 7-day price history, **same-category peer benchmarking**, and a **"Why did it move?" movement-context panel** (Coin Insights + category move + pool activity, every claim cited, correlation reported as correlation). Every tool call is shown in an ordered **agent trace**, and every figure links to the endpoint and fetch time behind it.
-2. **Decide** — A transparent weighted scoring engine grades each token 0–100 across six factors (liquidity depth, market health, holder distribution, mint authority, momentum sanity, on-chain activity). Missing data is excluded and re-weighted — and the brief says so, next to an **evidence-coverage indicator** (e.g. 6/6 factors) so thin evidence never hides behind a high score. Each investigation ends with an **agent decision record** (candidate → screening → evidence evaluation → disposition). The verdict (Strong / Watch / Caution / Avoid) always ships with plain-English reasons.
-3. **Monitor** — Watched tokens are patrolled on a configurable interval. The agent compares snapshots; on material change (≥15% move between patrols, ≥40% 24h drops) it **re-investigates the token automatically**, updates its score, and alerts with before/after evidence (previous value, current value, timestamps, source).
+1. **Research** — Scans Solana's long tail (CoinGecko Solana-ecosystem markets, trending, and — with an Analyst key — on-chain trending pools plus **megafilter screening of brand-new pools** with explicit keep/flag/reject reasons). For any token it runs a multi-signal investigation: live market data, DEX liquidity, mint/freeze authority inspection, observed top-10 token-account concentration, recent on-chain activity, 7-day price history, **same-category peer benchmarking**, and a **"Why did it move?" movement-context panel** (Coin Insights + category move + pool activity, every claim cited, correlation reported as correlation). Every tool call is shown in an ordered **agent trace**, and every figure links to the endpoint and fetch time behind it.
+2. **Decide** — A transparent weighted scoring engine grades each token 0–100 across six factors (liquidity depth, market health, observed holder concentration, mint authority, momentum sanity, on-chain activity). Missing data is excluded and re-weighted — and the brief says so, next to an **evidence-coverage indicator** (e.g. 6/6 factors) so thin evidence never hides behind a high score. Each investigation ends with an **agent decision record** (candidate → screening → evidence evaluation → disposition). The verdict (Strong / Watch / Caution / Avoid) always ships with plain-English reasons.
+3. **Monitor** — While the tab stays open, watched tokens are re-priced on a configurable interval. Patrol itself only detects price changes; on material change (≥15% move between patrols, ≥40% 24h drop) it **queues a full re-investigation automatically**, updates the score, and alerts with before/after evidence (previous value, current value, timestamps, source). The −40% drop alert fires once on transition and stays suppressed until recovery above −35% (6-hour cooldown) — no alert spam. Patrol stops when the tab closes.
 4. **Act** — Exports a Markdown research brief, deep-links to Jupiter for a non-custodial swap, and analyzes any Solana wallet read-only (concentration, illiquidity and volatility flags) to personalize decisions.
 
 **Zero-friction by design:** the demo needs no login and no wallet. On page load the agent immediately runs a live scout scan and auto-investigates its top pick, so you see it working within seconds — then click any token to run your own investigation.
@@ -32,7 +32,7 @@ TailScout's "brain" is deliberately transparent — there is no black box:
 
 - **The score is deterministic.** The 0–100 grade is computed by a weighted rule engine over live data (weights in the scoring table below). Same inputs → same score. Missing data is excluded and re-weighted, and the brief discloses the gap instead of guessing.
 - **Every step is auditable.** The investigation panel shows the agent trace (each tool call, in order, with its source), the per-factor score breakdown, and the activity log records every scan, decision, alert and action.
-- **The patrol is snapshot-diffing.** Watchlist tokens are re-priced on an interval; alerts fire only on material change (≥15% between patrols, ≥40% 24h drop), not on noise.
+- **The patrol is snapshot-diffing.** Watchlist tokens are re-priced on an interval while the tab is open; alerts fire only on material price change (≥15% between patrols, ≥40% 24h drop with transition/cooldown suppression), not on noise. Patrol detects the price move; the queued re-investigation refreshes the other evidence and the score.
 - **Where language AI comes in (optional, BYOK):** the verdict explanation is written by a built-in deterministic summary. If you add your own free **Gemini API key** in Settings, Gemini rewrites that explanation in natural language from the same investigation facts (model `gemini-2.5-flash`, stored only in your browser, sent only to Google). The Gemini narrative **explains** the score — it never computes or changes it. On any Gemini error the app falls back to the built-in summary and says so. No LLM is required to run TailScout, and no score is ever generated by a language model.
 
 ## How CoinGecko API is used
@@ -49,8 +49,8 @@ CoinGecko is the agent's primary market-data brain. Every data surface in the UI
 | Token search | `GET /search` |
 | Wallet pricing | `GET /simple/token_price/solana` |
 | **With Analyst/Pro key:** trending pools feed | `GET /onchain/networks/solana/trending_pools` |
-| **With Analyst/Pro key:** true pool reserves | `GET /onchain/networks/solana/tokens/{mint}/pools` |
-| **With Analyst/Pro key:** holder distribution + GT score | `GET /onchain/networks/solana/tokens/{mint}/info` |
+| **With Analyst/Pro key:** actual pool reserves | `GET /onchain/networks/solana/tokens/{mint}/pools` |
+| **With Analyst/Pro key:** holder analytics (observed top-10 concentration, holder count) + GT score | `GET /onchain/networks/solana/tokens/{mint}/info` |
 | **With Analyst/Pro key:** new-pool screening (megafilter) | `GET /onchain/pools/megafilter?networks=solana&sort=pool_created_at_desc&pool_created_hour_max=48&reserve_in_usd_min=1000` |
 | **With Analyst/Pro key:** AI Coin Insights (movement context) | `GET /insights?coin_id={id}` |
 | Same-category peer benchmark | `GET /coins/categories/list` + `GET /coins/markets?category={id}` |
@@ -62,7 +62,7 @@ Every figure in the investigation and the exported brief carries its provenance:
 Solana provides the on-chain ground truth the market data can't:
 
 - **Mint/freeze authority + supply** via `getAccountInfo` / `getTokenSupply` — a live mint authority means supply can inflate; the agent flags it as supply-control risk (it is a risk signal, not an automatic fraud verdict) and links the mint account on Solscan for verification.
-- **Holder concentration** via `getTokenLargestAccounts` (fallback when no Analyst key): reported honestly as *observed top-10 token-account concentration* — accounts include pools and programs, not only wallets.
+- **Observed holder concentration** via `getTokenLargestAccounts` (fallback when no Analyst key): reported honestly as *observed top-10 token-account concentration* — accounts include pools and programs, not only wallets. In Analyst mode the same concentration comes from CoinGecko on-chain token info, with holder count and GT score.
 - **Recent activity** via `getSignaturesForAddress` (transactions touching the mint in the last hour).
 - **Read-only wallet analysis** via `getTokenAccountsByOwner` (Phantom/Solflare connect or any pasted address) with concentration, illiquidity and volatility flags.
 - **Actions stay non-custodial:** the agent deep-links to Jupiter for swaps and to Solscan for verification. TailScout analyzes and recommends; Jupiter handles the swap and the user approves the transaction. Research never asks for keys or signatures.
@@ -89,7 +89,7 @@ Optional configuration lives in `.env.example` (documented for parity; the stati
 ## Reproduce a sample investigation (2 minutes)
 
 1. Open the live demo (or your local server). The agent runs a scout scan and auto-investigates its top pick — no clicks needed.
-2. Paste this mint into the search box and press **Investigate**: `JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN` (Jupiter, a stable long-tail reference token).
+2. Paste this mint into the search box and press **Investigate**: `8f62NyJGo7He5uWeveTA2JJQf4xzf8aqxkmzxRQ3mxfU` (FIGHT — a genuine long-tail token, ~$55M market cap in the recorded snapshot, verified via CoinGecko's coin endpoint). As a secondary control case, `JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN` (Jupiter) shows how a large, established token scores through the same pipeline.
 3. Watch the **agent trace**: market data → mint inspection → liquidity → holders → activity → chart → peers → movement context, each step with its source.
 4. Read the **score breakdown** (each factor shows its endpoint, fetch time and a verify link), the **evidence-coverage** badge next to the score, the **peers** table, and the **agent decision record**.
 5. Click **Export brief (.md)** — the Markdown brief contains the same provenance, peers, movement context and decision record.
@@ -119,12 +119,18 @@ js/snapshot.js      Recorded real API response used only as a labeled offline fa
 |---|---|---|
 | Liquidity depth | 25 | Pool reserves (pro) or DEX volume estimate (public), pair count |
 | Market health | 20 | Market-cap size, FDV/market-cap discipline, 24h turnover |
-| Holder distribution | 20 | Top-10 holder share (on-chain info or largest accounts) |
+| Observed holder concentration | 20 | Observed top-10 token-account share (on-chain info or largest accounts; accounts include pools/programs) |
 | Mint authority | 15 | Mint/freeze authority revoked = safe; active = heavy penalty |
 | Momentum sanity | 10 | Rewards steady interest; penalizes vertical pumps & death spirals |
 | On-chain activity | 10 | Transactions touching the mint in the last hour |
 
 Verdicts: **Strong** ≥75 · **Watch** 55–74 · **Caution** 35–54 · **Avoid** <35.
+
+**Hard-block gate:** live mint + freeze authority on a thin market caps the score regardless of other factors. Actual pool reserves (Analyst data) under $25k cap at Caution (49) and under $5k at Avoid (34). Public mode has no measured reserves, so a separate, clearly labelled estimated-evidence rule applies: estimated DEX 24h volume under $5k caps at Caution (49) — an estimate is never presented as measured reserves, and estimates never trigger the Avoid cap. No observed DEX pairs also caps at Caution.
+
+**Missing data:** any factor whose evidence cannot be read — including mint/freeze authority — is excluded, the remaining weights are re-balanced, and evidence coverage drops below 6/6. Unavailable evidence is never scored as a neutral value.
+
+**Analyst-mode example:** TailScout does not ship a recorded Analyst-mode investigation, because capturing one requires a real Analyst key and keys are never committed to this repository. The public demo's recorded snapshot is labelled with its capture date, and Analyst features are described as unlockable with your own key rather than shown with fabricated data.
 
 The score is fully deterministic: identical inputs always produce the identical grade. The optional Gemini narrative (BYOK) only rephrases the explanation of a finished score — it cannot raise, lower, or override it.
 

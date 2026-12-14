@@ -5,8 +5,8 @@
 // Decision: weighted factor scores → 0–100 score + verdict + reasons.
 // Every step emits a trace event so the UI can show the agent's tool calls.
 
-import { cg, solana } from './api.js?v=20261214a';
-import { config } from './config.js?v=20261214a';
+import { cg, solana } from './api.js?v=20261214b';
+import { config } from './config.js?v=20261214b';
 
 export const BASE58_RE = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
 
@@ -131,20 +131,23 @@ async function investigate(mint, { coinId = null, onTrace = () => {} } = {}) {
       const info = await solana.mintInfo(mint);
       const parsed = info?.value?.data?.parsed?.info;
       if (parsed) {
+        result.authorityFetchedAt = Date.now();
         result.mintAuthority = parsed.mintAuthority ?? null;
         result.freezeAuthority = parsed.freezeAuthority ?? null;
         result.decimals = parsed.decimals;
         result.sources.mint = 'Solana RPC getAccountInfo';
-        cite('Mint / freeze authority', result.mintAuthority ? 'mint authority ACTIVE' : 'mint authority revoked', 'Solana RPC getAccountInfo', 'getAccountInfo', Date.now(), `https://solscan.io/token/${mint}`);
+        cite('Mint / freeze authority', result.mintAuthority ? 'mint authority ACTIVE' : 'mint authority revoked', 'Solana RPC getAccountInfo', 'getAccountInfo', result.authorityFetchedAt, `https://solscan.io/token/${mint}`);
         const flags = [];
         if (result.mintAuthority) flags.push('mint authority ACTIVE (supply can inflate)');
         if (result.freezeAuthority) flags.push('freeze authority ACTIVE (accounts can be frozen)');
         done(sMint, flags.length ? flags.join(' · ') : 'Mint & freeze authority both revoked', flags.length > 0);
       } else {
-        done(sMint, 'Mint account not parseable (non-standard token program?)', true);
+        result.authorityUnavailable = true;
+        done(sMint, 'Mint account not parseable (non-standard token program?) — authority factor excluded from score', true);
       }
     } catch (err) {
-      done(sMint, `Mint inspection failed: ${err.message}`, true);
+      result.authorityUnavailable = true;
+      done(sMint, `Mint inspection failed: ${err.message} — authority factor excluded from score`, true);
     }
   }
 
@@ -175,7 +178,7 @@ async function investigate(mint, { coinId = null, onTrace = () => {} } = {}) {
     result.liquidityEstimated = true;
     result.sources.liquidity = 'Estimated from CoinGecko DEX ticker volume';
     cite('Liquidity (estimated)', `DEX 24h volume $${Math.round(result.liquidityUsd).toLocaleString()}`, 'CoinGecko tickers (estimate, no Analyst key)', result.marketEndpoint || '/coins/solana/contract/{mint}', result.marketFetchedAt);
-    done(sLiq, `DEX 24h volume $${Math.round(result.liquidityUsd).toLocaleString()} across ${result.dex?.pairs || 0} pairs (add an Analyst key for true pool reserves)`);
+    done(sLiq, `DEX 24h volume $${Math.round(result.liquidityUsd).toLocaleString()} across ${result.dex?.pairs || 0} pairs (add an Analyst key for actual pool reserves)`);
   }
 
   async function holdersStep() {
@@ -193,7 +196,7 @@ async function investigate(mint, { coinId = null, onTrace = () => {} } = {}) {
           source: 'CoinGecko on-chain token info',
         };
         result.sources.holders = result.holders.source;
-        cite('Holder distribution', `top-10 accounts ${result.holders.top10?.toFixed(1) ?? '?'}% · ${result.holders.count?.toLocaleString() ?? '?'} holders`, 'CoinGecko on-chain token info', endpoint, fetchedAt);
+        cite('Observed holder concentration', `top-10 accounts ${result.holders.top10?.toFixed(1) ?? '?'}% · ${result.holders.count?.toLocaleString() ?? '?'} holders`, 'CoinGecko on-chain token info', endpoint, fetchedAt);
         done(sHolders, `${result.holders.count?.toLocaleString() ?? '?'} holders · observed top-10 account concentration ${result.holders.top10?.toFixed(1) ?? '?'}% · GT score ${result.holders.gtScore ?? 'n/a'}`);
         return;
       } catch (err) {
@@ -215,7 +218,9 @@ async function investigate(mint, { coinId = null, onTrace = () => {} } = {}) {
           source: 'Solana RPC getTokenLargestAccounts',
         };
         result.sources.holders = result.holders.source;
-        cite('Holder distribution', `observed top-10 account concentration ${result.holders.top10.toFixed(1)}%`, 'Solana RPC getTokenLargestAccounts', 'getTokenLargestAccounts', Date.now(), `https://solscan.io/token/${mint}#holders`);
+        result.holdersFetchedAt = Date.now();
+        result.holdersEndpoint = 'getTokenLargestAccounts';
+        cite('Observed holder concentration', `observed top-10 account concentration ${result.holders.top10.toFixed(1)}%`, 'Solana RPC getTokenLargestAccounts', 'getTokenLargestAccounts', result.holdersFetchedAt, `https://solscan.io/token/${mint}#holders`);
         done(sHolders, `Observed top-10 token-account concentration ${result.holders.top10.toFixed(1)}% of supply (largest single account: ${result.holders.top1.toFixed(1)}%; accounts include pools/programs, not only wallets)`);
       } else {
         done(sHolders, 'Holder data unavailable right now (RPC throttled) — excluded from score', true);
@@ -232,8 +237,9 @@ async function investigate(mint, { coinId = null, onTrace = () => {} } = {}) {
       const recent = (sigs || []).filter(x => x.blockTime && now - x.blockTime < 3600).length;
       const last = sigs?.[0]?.blockTime ? new Date(sigs[0].blockTime * 1000) : null;
       result.activity = { lastHourTx: recent, sampled: (sigs || []).length, lastTxAt: last?.toISOString() || null };
+      result.activityFetchedAt = Date.now();
       result.sources.activity = 'Solana RPC getSignaturesForAddress';
-      cite('On-chain activity', `${recent} txs in last hour`, 'Solana RPC getSignaturesForAddress', 'getSignaturesForAddress', Date.now(), `https://solscan.io/token/${mint}`);
+      cite('On-chain activity', `${recent} txs in last hour`, 'Solana RPC getSignaturesForAddress', 'getSignaturesForAddress', result.activityFetchedAt, `https://solscan.io/token/${mint}`);
       done(sActivity, `${recent} txs in the last hour (sample of ${result.activity.sampled}) · last activity ${last ? last.toLocaleTimeString() : 'unknown'}`);
     } catch (err) {
       result.activity = null;
@@ -388,7 +394,7 @@ export function scoreInvestigation(r) {
     factors.push({
       id: 'liquidity', label: 'Liquidity depth', weight: 25, score: Math.round(score),
       note: r.liquidityEstimated
-        ? `Estimated from DEX 24h volume ($${Math.round(liq).toLocaleString()}) across ${pairs} pairs. Add an Analyst key for true pool reserves.`
+        ? `Estimated from DEX 24h volume ($${Math.round(liq).toLocaleString()}) across ${pairs} pairs. Add an Analyst key for actual pool reserves.`
         : `Total pool reserves $${Math.round(liq).toLocaleString()} across ${pairs} pools.`,
       source: r.sources.liquidity || 'CoinGecko',
     });
@@ -418,26 +424,24 @@ export function scoreInvestigation(r) {
     const t = r.holders.top10;
     const score = t <= 15 ? 95 : t <= 25 ? 80 : t <= 40 ? 60 : t <= 55 ? 40 : t <= 70 ? 22 : 8;
     factors.push({
-      id: 'holders', label: 'Holder distribution', weight: 20, score,
+      id: 'holders', label: 'Observed holder concentration', weight: 20, score,
       note: `Observed top-10 token-account concentration ${t.toFixed(1)}% of supply (accounts include pools/programs, not only wallets)${r.holders.count ? ` · ${r.holders.count.toLocaleString()} holders total` : ''}${r.holders.gtScore ? ` · GT score ${r.holders.gtScore}` : ''}.`,
       source: r.holders.source,
     });
   }
 
-  // Authority risk (15)
-  {
+  // Authority risk (15) — excluded entirely when the mint account could not
+  // be read. Unavailable evidence is never scored as a neutral 50: the
+  // remaining factors are re-weighted and coverage drops below 6/6.
+  if (!(r.mintAuthority === undefined && r.freezeAuthority === undefined)) {
     let score = 100; const notes = [];
     if (r.mintAuthority) { score -= 45; notes.push('mint authority active — supply can be inflated'); }
     if (r.freezeAuthority) { score -= 30; notes.push('freeze authority active — token accounts can be frozen'); }
-    if (r.mintAuthority === undefined && r.freezeAuthority === undefined) {
-      factors.push({ id: 'authority', label: 'Mint authority', weight: 15, score: 50, note: 'Authority state could not be read; scored neutral. Verify on Solscan.', source: 'Solana RPC (unavailable)' });
-    } else {
-      factors.push({
-        id: 'authority', label: 'Mint authority', weight: 15, score: clamp(score),
-        note: notes.length ? notes.join('; ') + '.' : 'Mint and freeze authority both revoked — supply is fixed and accounts cannot be frozen.',
-        source: 'Solana RPC getAccountInfo',
-      });
-    }
+    factors.push({
+      id: 'authority', label: 'Mint authority', weight: 15, score: clamp(score),
+      note: notes.length ? notes.join('; ') + '.' : 'Mint and freeze authority both revoked — supply is fixed and accounts cannot be frozen.',
+      source: 'Solana RPC getAccountInfo',
+    });
   }
 
   // Momentum sanity (10): reward steady interest, penalize vertical pumps & death spirals
@@ -468,7 +472,7 @@ export function scoreInvestigation(r) {
   }
 
   const totalWeight = factors.reduce((s, f) => s + f.weight, 0);
-  const rawScore = Math.round(factors.reduce((s, f) => s + f.score * f.weight, 0) / totalWeight);
+  const rawScore = totalWeight > 0 ? Math.round(factors.reduce((s, f) => s + f.score * f.weight, 0) / totalWeight) : 0; // no evidence at all: 0 with Low coverage, never NaN
   // Hard-block gate: live mint + freeze authority on a thin market is a
   // rug/freeze setup, not a mid-score token. Cap regardless of other
   // factors; weights above are unchanged.
@@ -476,15 +480,31 @@ export function scoreInvestigation(r) {
   let hardBlock = null;
   const hbLiq = r.liquidityUsd || 0;
   const hbPairs = r.dex?.pairs || (r.pools?.length || 0);
-  if (r.mintAuthority && r.freezeAuthority && (hbLiq < 25_000 || hbPairs === 0)) {
-    const cap = hbLiq < 5_000 ? 34 : 49;
-    hardBlock = {
-      cap, rawScore,
-      reason: `Hard block: mint and freeze authority are both live with ${hbPairs === 0 ? 'no DEX pairs' : `only $${Math.round(hbLiq).toLocaleString()} liquidity`} — score capped at ${cap} (${cap === 34 ? 'Avoid' : 'Caution'}) regardless of other factors. Supply can be inflated and accounts frozen on a market too thin to exit.`,
-    };
-    score = Math.min(score, cap);
+  // Actual pool reserves (Analyst mode) and the public-mode DEX-volume
+  // estimate are different kinds of evidence and are never treated as
+  // equivalent here:
+  //  - actual reserves: <$25k caps at Caution (49), <$5k at Avoid (34);
+  //  - estimated volume only: a separate, conservative rule — estimated
+  //    DEX 24h volume under $5k caps at Caution (49) and is labelled as an
+  //    estimate, never as measured reserves; estimates never trigger the
+  //    Avoid cap;
+  //  - no DEX pairs observed at all: caps at Caution (49) on that fact alone.
+  if (r.mintAuthority && r.freezeAuthority) {
+    if (hbPairs === 0) {
+      hardBlock = { cap: 49, rawScore, basis: 'no-pairs', liquidityEstimated: Boolean(r.liquidityEstimated),
+        reason: 'Hard block: mint and freeze authority are both live and no DEX pairs were observed — score capped at 49 (Caution) regardless of other factors. Supply can be inflated and accounts frozen with no observed market to exit into.' };
+    } else if (!r.liquidityEstimated && r.liquidityUsd != null && hbLiq < 25_000) {
+      const cap = hbLiq < 5_000 ? 34 : 49;
+      hardBlock = { cap, rawScore, basis: 'actual-reserves', liquidityEstimated: false,
+        reason: `Hard block: mint and freeze authority are both live with only $${Math.round(hbLiq).toLocaleString()} in actual pool reserves (Analyst on-chain data) — score capped at ${cap} (${cap === 34 ? 'Avoid' : 'Caution'}) regardless of other factors. Supply can be inflated and accounts frozen on a market too thin to exit.` };
+    } else if (r.liquidityEstimated && hbLiq < 5_000) {
+      hardBlock = { cap: 49, rawScore, basis: 'estimated-volume', liquidityEstimated: true,
+        reason: `Hard block (estimated-evidence rule): mint and freeze authority are both live and estimated DEX 24h volume is only $${Math.round(hbLiq).toLocaleString()} — score capped at 49 (Caution) regardless of other factors. This volume figure is an estimate, not measured pool reserves; add an Analyst key to verify actual reserves. Supply can be inflated and accounts frozen, and exit liquidity is unproven.` };
+    }
+    if (hardBlock) score = Math.min(score, hardBlock.cap);
   }
-  const verdict = score >= 75 ? 'Strong' : score >= 55 ? 'Watch' : score >= 35 ? 'Caution' : 'Avoid';
+  // Zero evidence is not an Avoid verdict — it is no verdict at all.
+  const verdict = factors.length === 0 ? 'No evidence' : score >= 75 ? 'Strong' : score >= 55 ? 'Watch' : score >= 35 ? 'Caution' : 'Avoid';
   // Evidence coverage: a high score on thin evidence must never look as
   // trustworthy as the same score on full evidence.
   const coverage = {
@@ -499,9 +519,9 @@ export function scoreInvestigation(r) {
     liquidity: { endpoint: r.poolsEndpoint || r.marketEndpoint || '/coins/solana/contract/{mint}', fetchedAt: r.poolsFetchedAt || r.marketFetchedAt, link: r.pools ? `https://www.geckoterminal.com/solana/tokens/${r.mint}` : cgLink },
     market: { endpoint: r.marketEndpoint || '/coins/solana/contract/{mint}', fetchedAt: r.marketFetchedAt, link: cgLink },
     holders: { endpoint: r.holdersEndpoint || 'getTokenLargestAccounts', fetchedAt: r.holdersFetchedAt, link: `${solscan}#holders` },
-    authority: { endpoint: 'getAccountInfo', fetchedAt: null, link: solscan },
+    authority: { endpoint: 'getAccountInfo', fetchedAt: r.authorityFetchedAt || null, link: solscan },
     momentum: { endpoint: r.marketEndpoint || '/coins/solana/contract/{mint}', fetchedAt: r.marketFetchedAt, link: cgLink },
-    activity: { endpoint: 'getSignaturesForAddress', fetchedAt: null, link: solscan },
+    activity: { endpoint: 'getSignaturesForAddress', fetchedAt: r.activityFetchedAt || null, link: solscan },
   };
   for (const f of factors) f.cite = cites[f.id] || null;
 
@@ -510,10 +530,13 @@ export function scoreInvestigation(r) {
   const sorted = [...factors].sort((a, b) => b.score - a.score);
   for (const f of sorted.slice(0, 2)) if (f.score >= 65) reasons.push(`✅ ${f.label}: ${f.note}`);
   for (const f of [...factors].sort((a, b) => a.score - b.score).slice(0, 3)) if (f.score < 45) reasons.push(`⚠️ ${f.label}: ${f.note}`);
-  if (!r.holders) reasons.push('ℹ️ Holder distribution was unavailable this run and was excluded from the score. Add a CoinGecko Analyst key in Settings for full holder analytics.');
-  if (r.liquidityEstimated) reasons.push('ℹ️ Liquidity is estimated from DEX volume. With an Analyst key the agent reads true pool reserves.');
+  if (!r.holders) reasons.push('ℹ️ Observed holder concentration was unavailable this run and was excluded from the score. Add a CoinGecko Analyst key in Settings for holder analytics.');
+  if (r.mintAuthority === undefined && r.freezeAuthority === undefined) reasons.push('ℹ️ Mint/freeze authority could not be read this run, so the authority factor was excluded and the remaining factors re-weighted — never scored as neutral. Verify the mint account on Solscan.');
+  if (r.liquidityEstimated) reasons.push('ℹ️ Liquidity is estimated from DEX volume. With an Analyst key the agent reads actual pool reserves.');
 
-  const action = verdict === 'Strong'
+  const action = verdict === 'No evidence'
+    ? 'Agent action: none. No evidence could be fetched this run, so no grade is published. Retry when the data sources recover.'
+    : verdict === 'Strong'
     ? 'Agent action: add to watchlist with tight alert thresholds; fundamentals support continued monitoring.'
     : verdict === 'Watch'
       ? 'Agent action: watchlist candidate. Monitor liquidity and holder shifts before any decision.'
@@ -560,6 +583,8 @@ export function buildBriefJson(r, scored) {
       link: f.cite?.link || null,
     })),
     coverage: scored.coverage,
+    unavailableFactors: scored.coverage.missing,
+    liquidityBasis: r.liquidityEstimated ? 'estimated from DEX 24h volume (not measured pool reserves)' : (r.liquidityUsd != null ? 'actual pool reserves (Analyst on-chain data)' : 'unavailable'),
     citations: (r.citations || []).map(c => ({
       label: c.label, value: c.value, source: c.source, endpoint: c.endpoint,
       fetchedAt: c.fetchedAt ? new Date(c.fetchedAt).toISOString() : null, link: c.link || null,

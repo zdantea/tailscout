@@ -2,8 +2,8 @@
 // Every cycle it re-reads prices for watched tokens, compares against the
 // previous snapshot, and fires alerts on material changes.
 
-import { cg } from './api.js?v=20261214a';
-import { store, config } from './config.js?v=20261214a';
+import { cg } from './api.js?v=20261214b';
+import { store, config } from './config.js?v=20261214b';
 
 export const bus = new EventTarget();
 export function emit(type, detail) { bus.dispatchEvent(new CustomEvent(type, { detail })); }
@@ -67,6 +67,21 @@ export function bumpStat(key, by = 1) {
 let patrolTimer = null;
 let patrolling = false;
 
+// A token sitting below -40% for hours must not re-alert (and re-investigate)
+// on every patrol cycle. The drop alert fires on transition into the
+// condition, then stays suppressed while the condition holds; it re-arms
+// only after recovery above -35% (hysteresis), with a 6-hour floor between
+// drop alerts for the same mint even across recoveries.
+export const DROP_ALERT_COOLDOWN_MS = 6 * 60 * 60 * 1000;
+export function shouldFireDropAlert(w, chg24, now = Date.now()) {
+  if (chg24 == null) return false;
+  if (chg24 > -35) { w.dropAlertActive = false; return false; }
+  if (chg24 > -40) return false;
+  if (w.dropAlertActive) return false;
+  if (w.lastDropAlertAt && now - w.lastDropAlertAt < DROP_ALERT_COOLDOWN_MS) return false;
+  return true;
+}
+
 export async function patrolOnce() {
   const list = getWatchlist();
   if (!list.length || patrolling) return { checked: 0 };
@@ -87,15 +102,17 @@ export async function patrolOnce() {
         if (Math.abs(move) >= 15) {
           pushAlert({ mint: w.mint, kind: move > 0 ? 'good' : 'bad', at: Date.now(),
             prevPrice: prev.price, price, prevAt: prev.at || null,
-            text: `${w.symbol || w.name} moved ${move > 0 ? '+' : ''}${move.toFixed(1)}% since last patrol ($${prev.price} → $${price}, patrol-to-patrol; source: CoinGecko token_price). Agent is re-investigating automatically.` });
+            text: `${w.symbol || w.name} moved ${move > 0 ? '+' : ''}${move.toFixed(1)}% since last patrol ($${prev.price} → $${price}, patrol-to-patrol; source: CoinGecko token_price). Patrol detected the price move and queued a full re-investigation.` });
           emit('alert-investigate', { mint: w.mint, name: w.name, symbol: w.symbol, reason: `patrol move ${move.toFixed(1)}%` });
           fired++;
         }
       }
-      if (chg24 != null && chg24 <= -40) {
+      if (shouldFireDropAlert(w, chg24)) {
+        w.dropAlertActive = true;
+        w.lastDropAlertAt = Date.now();
         pushAlert({ mint: w.mint, kind: 'bad', at: Date.now(),
           prevPrice: prev.price ?? null, price, prevAt: prev.at || null,
-          text: `${w.symbol || w.name} is down ${chg24.toFixed(1)}% in 24h (24h change, source: CoinGecko token_price) — agent is re-investigating automatically.` });
+          text: `${w.symbol || w.name} is down ${chg24.toFixed(1)}% in 24h (24h change, source: CoinGecko token_price) — patrol detected the price move and queued a full re-investigation. Further drop alerts for this token are suppressed until it recovers above -35% (6-hour cooldown).` });
         emit('alert-investigate', { mint: w.mint, name: w.name, symbol: w.symbol, reason: `24h drop ${chg24.toFixed(1)}%` });
         fired++;
       }

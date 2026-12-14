@@ -9,7 +9,7 @@
 //     language from the same facts. It explains the score; it never changes
 //     it. On any error the caller falls back to the template and says so.
 
-import { config } from './config.js?v=20261214a';
+import { config } from './config.js?v=20261214b';
 
 export function templateNarrative(r, scored) {
   const name = `${r.name || 'This token'}${r.symbol ? ` (${r.symbol})` : ''}`;
@@ -25,10 +25,10 @@ export function templateNarrative(r, scored) {
     else parts.push(`The weakest area is ${worst.label.toLowerCase()} (${worst.score}/100), which the patrol will keep watching.`);
   }
   if (!r.holders) {
-    parts.push('Holder distribution could not be read this run, so it was excluded from the score rather than guessed.');
+    parts.push('Observed holder concentration could not be read this run, so it was excluded from the score rather than guessed.');
   }
   if (r.liquidityEstimated) {
-    parts.push('Liquidity is estimated from DEX volume; with a CoinGecko Analyst key the agent reads true pool reserves instead.');
+    parts.push('Liquidity is estimated from DEX volume; with a CoinGecko Analyst key the agent reads actual pool reserves instead.');
   }
   parts.push(scored.action.replace(/^Agent action:\s*/i, ''));
   return parts.join(' ');
